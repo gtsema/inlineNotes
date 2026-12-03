@@ -305,12 +305,13 @@ export function createCreateCardController(
    * else. No focus call runs here either — a flag the reader did not ask for must not move
    * the caret, and the flag holds nothing to type into (`A111`).
    *
-   * `session` is not asked here, and the guard is not redundant: the **only** shipped
-   * caller of `openCard` is reached from a page event that asks a different question
-   * ("is a widget open" rather than "is this the widget whose card is not open"), and a
-   * raise over an open card would mount a second widget inside the card's place. The rule
-   * is the spec's "one widget stands at a time", stated where a widget is made rather than
-   * only at the door that opens one.
+   * `session` is asked here as an invariant, stated where a widget is made rather than only
+   * at the door that opens one (`capture()`'s own early return). It is defence in depth and
+   * **not** the thing any shipped path is stopped by: no shipped caller reaches `showFlag`
+   * while a card stands (`capture()` returns early on `session !== null || flag !== null`,
+   * and the only other caller is `capture()`'s own tail), so deleting this clause leaves
+   * every suite green — the review of `t29-01` measured exactly that (its probe P12). The
+   * rule it states is the spec's "one widget stands at a time".
    */
   function showFlag(
     selection: CapturedSelection,
@@ -347,10 +348,16 @@ export function createCreateCardController(
    * The flag's press, and the `make-note shortcut` behind it (rulings `A207`, `A208`):
    * the card opens over **the same** captured session.
    *
-   * Two guards, and each of them is a sentence of the spec: with no flag standing there is
-   * nothing to open, and nothing at all happens (the command with no flag is a no-op);
-   * with a card already open the flag is already gone (one widget at a time), so a second
-   * card over one selection is impossible.
+   * One guard, and it is the no-op sentence of the spec: with no flag standing there is
+   * nothing to open, and nothing at all happens (the command with no flag is a no-op).
+   *
+   * There is deliberately no second clause about a card already standing. A card that
+   * stands means the flag is already gone (`hideFlag()` runs as the card mounts), so
+   * `flag === null` answers that sequence on its own and an `|| session !== null` beside it
+   * could never decide anything (measured: deleting it leaves every suite green, the same
+   * reduction the review's probe P2 recorded). The sequence itself — `openCard` while a
+   * card stands — is pinned by `tests/content-create-card-controller.spec.ts`, where the
+   * two-clause counterfactual that does redden it is recorded in the case comment.
    *
    * The selection is not re-read at the press. The anchor box is measured again from the
    * fragments the capture kept, and it is never taken from the flag's own box, which is a
@@ -358,7 +365,7 @@ export function createCreateCardController(
    * this is the same placement rule against the same anchor.
    */
   function openCard(): void {
-    if (flag === null || session !== null) {
+    if (flag === null) {
       return;
     }
     const pending: FlagSession = flag;

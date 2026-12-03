@@ -97,6 +97,35 @@ export function handleMakeNoteMessage(
   }
 }
 
+/**
+ * The `chrome.runtime.onMessage` listener this document installs for the `make-note
+ * shortcut` (ruling `A208`, task `t29-01`), built from the message it is handed.
+ *
+ * The handler above answers one message; **this** is the seam that carries the worker's
+ * message to it, and it is the seam the review of `t29-01` attempt 2 measured as a silent
+ * failure: with the listener body inlined in `boot()`, replacing it with
+ * `void message; void controller;` shipped an extension whose `Alt+N` can never work while
+ * every test stayed green — the only pin on the connection was a grep of this file's text.
+ *
+ * So the subscription body is a factory here, and `boot()` calls it inside the existing
+ * `try` guard. The returned listener is driven directly by
+ * `tests/content-make-note-command.spec.ts` with a recording controller and the worker's
+ * own `makeNoteMessage()`, which is what makes the listener's call observable rather than
+ * asserted: dropping the call inside the returned function turns that spec red.
+ *
+ * It answers nothing (`undefined`): the message is sent the other way from the popup's
+ * question, the `A167` channel beside it owns this document's one answer shape, and a
+ * sender that needs an answer has no business here.
+ */
+export function pageMessageListener(
+  controller: CreateCardController,
+): (message: unknown) => undefined {
+  return (message: unknown): undefined => {
+    handleMakeNoteMessage(message, controller);
+    return undefined;
+  };
+}
+
 function boot(): void {
   const overlay = ensureOverlayHost();
   if (overlay === null) {
@@ -358,23 +387,21 @@ function boot(): void {
   // compares `Alt+N` anywhere — so the reader's rebinding in
   // `chrome://extensions/shortcuts` works without a shipped change.
   //
-  // The decision itself is the pure handler below (`handleMakeNoteMessage`), not this
-  // wiring: the brief of task `t29-01` attempt 2 moved it out of `boot()` so
-  // `tests/content-make-note-command.spec.ts` can drive the message the worker really
-  // sends into the controller a real page holds, instead of grepping this file's text for
-  // the two calls. What remains here is a subscription and a guard — the two lines a test
-  // could never inject, and the same pair the popup's question listener above carries.
+  // The decision itself is the pure handler above (`handleMakeNoteMessage`), and the
+  // subscription body is the factory above it (`pageMessageListener`), not this wiring:
+  // tasks `t29-01` attempt 2 moved the decision out of `boot()` and attempt 3 moved the
+  // listener body out as well, because a body that lives only here is a connection no test
+  // can observe — attempt 2 measured that replacing it with `void message; void controller;`
+  // left the whole spec green. What remains in `boot()` is the subscription, the guard and
+  // one call to the factory, which is the same pair the popup's question listener above
+  // carries.
   //
-  // The message is sent **back** the other way from the popup's question above, so this
-  // listener answers nothing (`undefined`) — a sender that needs an answer has no business
-  // here, and the `A167` channel keeps the one answer shape of this document. The same
-  // `try` guards the subscription, for the same reason: a frame with no runtime API stays
-  // silent.
+  // The message is sent **back** the other way from the popup's question above, so the
+  // listener answers nothing (`undefined`) — the factory says so, and the `A167` channel
+  // keeps the one answer shape of this document. The same `try` guards the subscription,
+  // for the same reason: a frame with no runtime API stays silent.
   try {
-    chrome.runtime.onMessage.addListener((message: unknown) => {
-      handleMakeNoteMessage(message, controller);
-      return undefined;
-    });
+    chrome.runtime.onMessage.addListener(pageMessageListener(controller));
   } catch {
     // No runtime API in this frame: no command can reach this page, and nothing else
     // changes.

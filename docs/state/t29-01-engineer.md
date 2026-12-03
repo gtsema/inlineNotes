@@ -1,162 +1,217 @@
-# t29-01 — engineer report, **attempt 2**
+# t29-01 — engineer report, **attempt 3**
 
-Owner: `extension-engineer`. Brief: the attempt-2 re-brief on commit `0dc0eb4`
-(the review `docs/state/t29-01-review.md`, findings 1–3 blocking, 4–8 polish;
-PM decisions in `docs/state/t29-01-note-flag.md`).
-Commit of this attempt: `915a715` (`t29-01: attempt 2 — …`).
+Owner: `extension-engineer`. Brief: the attempt-3 re-brief (user-authorized) on commit
+`915a715` over `0dc0eb4`, closing the two blocking findings of the attempt-2 re-review
+(`docs/state/t29-01-review-attempt2.md`, findings 9 and 10) plus wording 11–13. PM decisions
+are in `docs/state/t29-01-note-flag.md` ("Status: AUTHORIZED attempt 3").
+
+Scope kept: tests + one extraction; no functional behavior change beyond dropping the
+redundant guard clause of finding 9. A111 untouched (no `focus()` call added or removed —
+`git diff` over the two source files shows no `+` line naming `focus`).
 
 ## Changed paths
 
-Source / spec:
+Source:
 
-- `src/content/main.ts` — the page-side message decision is extracted into an exported,
-  pure-in-its-arguments handler `handleMakeNoteMessage(message, controller)`; `boot()`
-  keeps only the guarded `chrome.runtime.onMessage` subscription that calls it.
-- `src/content/overlay/create-card-controller.tsx` — `showFlag()` gains the
-  `if (session !== null) return;` guard ("one widget stands at a time", stated where a
-  widget is made, not only at the door that opens one); the module docblock now says the
-  press reuses the capture's **boundaries** while it **re-measures** the anchor box.
-- `src/content/overlay/note-flag.tsx` — the module header no longer claims "nothing here
-  calls `preventDefault()`"; it states the call, why it is the widget's own decision, and
-  names its two pins.
-- `docs/specs/content-overlay-ui.md` — the `note flag` rule gains (a) the sentence that the
-  flag's `pointerdown` **is consumed by the widget** (`event.preventDefault()`), (b) the
-  "one widget at a time … enforced where a widget is made as well as at the door" sentence,
-  (c) the out-of-scope sentence for a flag raised while an `editor` stands (existing
-  `isHostBusy`/`A68` wiring); `Escape` leaves the two `A112` non-trigger lists (the rule at
-  ~line 158 and acceptance item 17) and is stated as a **close**; the `make-note shortcut`
-  rule names the new handler and its driver.
+- `src/content/overlay/create-card-controller.tsx`
+  - **finding 9** — `openCard`'s guard is now the single clause `if (flag === null) return;`.
+    The redundant `|| session !== null` is dropped, because `hideFlag()` clears `flag` as the
+    card mounts, so the single clause already answers the "`openCard` while a card stands"
+    sequence (measured by the review's probe P2: deleting it left every suite green).
+  - **finding 9 / 11** — the `openCard` docblock now says there is **one** guard and explains
+    why no second clause about a standing card can decide anything.
+  - **finding 11** — the `showFlag` docblock no longer describes an unreachable caller. It now
+    states the `if (session !== null) return;` clause as an **invariant** ("one widget stands
+    at a time", stated where a widget is made), records that no shipped path is stopped by it
+    (`capture()` returns early on `session !== null || flag !== null`), and names the
+    measurement (review probe P12).
+- `src/content/main.ts`
+  - **finding 10** — new exported factory
+    `pageMessageListener(controller): (message: unknown) => undefined`. It returns the
+    listener body that used to be inlined in `boot()`'s subscription. `boot()` now calls
+    `chrome.runtime.onMessage.addListener(pageMessageListener(controller))` inside the same
+    `try` guard; nothing else in `boot()` changed.
+
+Spec:
+
+- `docs/specs/content-overlay-ui.md`
+  - **finding 12** — the `note flag` rule's "never cancels a key" exception now cites `A112`
+    (the sentence it excepts) instead of `A193` (the keyboard-isolation rule). One word.
+  - **finding 10** — the `make-note shortcut` rule now states that the connection between the
+    handler and the subscription is exported too (`pageMessageListener(controller)`), that it
+    is driven by the same spec over a recording controller, and that the text scan of the
+    entry point is a ceiling rather than the pin.
 
 Tests:
 
 - `tests/content-create-card-controller.spec.ts`
-- `tests/content-card-events.spec.ts`
-- `tests/content-create-card-widget.spec.ts`
+  - **finding 9** — the comment on the case "opens nothing further when a card already
+    stands" now says what the case actually pins (the **sequence**, whose outcome `hideFlag`
+    already forces) and records the counterfactual that does redden it (the two-clause
+    reduction).
+  - **finding 11** — the case "keeps `showFlag` itself honest" is renamed to say it pins the
+    **state** a card-standing settle produces, and its comment now records the measured
+    truth (deleting the `session !== null` clause leaves the file 64/64 green) instead of
+    claiming a probe that does not reproduce.
 - `tests/content-make-note-command.spec.ts`
+  - **finding 10** — new `loadPageListener(controller)` reader lifts the **returned arrow**
+    of the shipped `pageMessageListener` (comments stripped, line-anchored on the
+    declaration, type annotations erased by a small fixed table, loud failure on an
+    unreadable shape) and executes it against a recording controller and the worker's own
+    `makeNoteMessage()`. New case "drives the shipped listener's own call to the handler, not
+    its text".
+  - **finding 10, counterfactual kept** — new case "keeps the shipped listener calling the
+    handler: the empty body is red": it plants `void message; void controller;` in place of
+    the shipped call **by verbatim text** and asserts the recorded controller sees **zero**
+    opens. The `expect(source).toContain(shippedCall)` above it makes the case fail if the
+    shipped call ever changes wording, so the probe cannot rot into a vacuous pass.
+  - **finding 13** — the `:230`-area comment now says the comment-stripping reader is
+    **copied** from the build-script harness, "deliberately not shared yet", matching the
+    docblock above it.
+  - the source scan keeps its `toHaveLength(1)` ceiling and now also pins the subscription
+    byte-shape: `chrome.runtime.onMessage.addListener(pageMessageListener(` exactly once.
 
 ## Commands run (real output)
 
 ```
+$ npx vitest run tests/content-make-note-command.spec.ts
+ Test Files  1 passed (1)
+      Tests  19 passed (19)
+
 $ npm test
  Test Files  70 passed (70)
-      Tests  1486 passed (1486)
-   Duration  8.41s
+      Tests  1488 passed (1488)
+   Duration  8.18s
 
 $ npm run build
 [build] dist/ is a self-contained MV3 folder (17 files)
-[build] manifest references resolved: content.js, popup/index.html, options/index.html,
-        service-worker.js, icons/icon-128.png, icons/icon-128.png
+[build] manifest references resolved: content.js, popup/index.html, options/index.html, service-worker.js, icons/icon-128.png, icons/icon-128.png
 
 $ node scripts/check-agent-config.mjs
 0 error(s), 0 warning(s), 272 info(s)
-
-$ npx tsc -p tsconfig.content.json --noEmit
-exit 0
-
-$ npx tsc -p tsconfig.spec.json --noEmit
-tests/popup-window-look.spec.ts(870,11): error TS6133: 'editorPaths' is declared but its value is never read.
 ```
 
-Test count on `0dc0eb4` was 70 files / 1470 tests; this attempt is **70 / 1486** (+16
-cases). The two type errors I introduced while iterating
-(`tests/content-card-events.spec.ts` unused local, `content-make-note-command.spec.ts`
-unused import) are fixed; the single remaining `tsconfig.spec.json` error is
-**pre-existing** on `0dc0eb4` (verified by `git stash`-free reading of `HEAD`'s copy of
-that file) and is `tsc`-only — `npm test` and `npm run build` never run it.
+Pre-existing debt, unchanged and out of scope:
+`npx tsc -p tsconfig.spec.json --noEmit` still prints only
+`tests/popup-window-look.spec.ts(870,11): error TS6133: 'editorPaths' is declared but its value is never read.`
+`npx tsc -p tsconfig.content.json --noEmit` exits 0. Neither is one of the three gates.
 
-## A real defect I found in my own first draft of finding 2's pin
+## Findings, one line each
 
-While proving probe B I hit something worth recording. My first rewrite of the "does not
-open a second card" case pre-filled the card with a draft via `typeDraft`, which calls
-`pressFlag` when the field is absent — so the flag was **added back**, and under the
-weakened guard the re-entered `openCard` remounted the card from the kept session, wiping
-the draft. My probe read `measured.length` **before** that, and the old
-`inputOf(...).value` assertion happened to still be green, so the case **passed under the
-mutation** while looking like a live pin. It is now split in two:
+- **9 — FIXED.** The redundant `|| session !== null` clause is dropped; the case comment now
+  says it pins the sequence, and records the counterfactual that really reddens (probe F9b
+  below). The clause's absence is now asserted by the same case's own behavior in the other
+  direction (probe F9c below).
+- **10 — FIXED.** `pageMessageListener(controller)` is exported; `boot()` calls it inside the
+  existing `try`; the spec drives the shipped returned listener. The acceptance probe
+  (replacing the shipped listener body with `void message; void controller;`) is **RED**
+  (probe F10 below) — the exact deliverable the brief asked for.
+- **11 — FIXED.** The `showFlag` docblock no longer describes an unreachable caller (folded
+  into the finding-9 edit); the adjacent test comment that made the same false claim is
+  aligned with the measurement.
+- **12 — FIXED.** `docs/specs/content-overlay-ui.md` `A193` → `A112` in the one sentence.
+- **13 — FIXED.** `tests/content-make-note-command.spec.ts` now says "copied, deliberately not
+  shared yet".
 
-- `opens nothing further when a card already stands (the \`make-note shortcut\` with a card
-  open)` — an **empty** card, `openCard()` driven directly, and the assertions are the card
-  count, the textarea count, the measurement count and the wrapper's placement;
-- `keeps the open card and its draft when a flag is raised from an event` — the page
-  sequence, which is actually answered by `capture()`'s `session !== null` early return.
+## Probe outputs (required by the brief)
 
-Probe B (`if (flag === null || session !== null)` → `if (flag === null)` in `openCard`)
-now fails the first case. `showFlag`'s own `session !== null` guard is **not** observable
-through the controller's public API (that is what the second case above measures: I tried
-deleting the `showFlag` guard first and the file stayed green, because `capture()` returns
-before it). That is why the guard ships together with the case that pins
-`capture()`'s early return — the invariant is stated where a widget is made, and the
-observable half is pinned.
+### Finding 10 — the listener-body replacement turns the spec RED
 
-## Blocking findings, one line each
+Probe: in `src/content/main.ts`, the shipped listener body
 
-1. **fixed** — the AC3 "never repositioned" half and the AC2 "no second capture"/"no
-   second card" halves now have executable pins that fail on the counterfactuals:
-   flag coordinates unchanged across a `selectionchange`, a `scroll` (close, not a slide)
-   and a second `capture()` at both the controller
-   (`content-create-card-controller.spec.ts`, with a rollback case proving the coordinate
-   observable is live) and the wiring (`content-card-events.spec.ts`); the "no re-capture"
-   pin asserts `measured.length === measuredByFlag + 1` and the range of the added pass
-   instead of slicing the added pass away; the dead "no flag" negatives are rewritten
-   (probe A: deleting the `showFlag(...)` call fails `opens nothing and mounts nothing when
-   no flag stands`; probe B: weakening `openCard`'s guard fails
-   `opens nothing further when a card already stands`); the flag `<svg>`'s
-   `width`/`height`/`fill`/`stroke` (+`viewBox`) are pinned as attributes with a presence
-   loop in **both** suites (probe C: `GLYPH_ATTRIBUTES = {}` fails two cases).
-2. **fixed** — `preventDefault()` is kept and the spec's `note flag` rule now **states**
-   it ("That `pointerdown` **is consumed by the widget** (`event.preventDefault()` …). It
-   is the one exception this overlay carries to \"never cancels a key\" (`A193`), and it
-   cancels a press rather than a key"); `note-flag.tsx`'s header no longer contradicts the
-   call (finding 5); `defaultPrevented === true` is pinned on the flag's press at the
-   widget (`content-create-card-widget.spec.ts`, `cancelable: true`) and through the page
-   wiring (`content-card-events.spec.ts`). Probe D (removing the call) now fails 2 cases,
-   where the reviewer measured 69/69 green.
-3. **fixed** — the page-side decision is a callable handler:
-   `handleMakeNoteMessage(message, controller)` is exported from `src/content/main.ts` and
-   `tests/content-make-note-command.spec.ts` drives it with the **worker's** own
-   `makeNoteMessage()` — standing flag → the card opens (real host, real controller, real
-   selection; one textarea, host revealed), no flag → nothing (host still hidden, no
-   textarea), a foreign message → untouched (the popup's question, a sync fetch, `null`,
-   `undefined`, a string, a number, `{}`, and the worker's message with a dropped field).
-   `main.ts` keeps only the `try`/guard registration, pinned to remain a subscription
-   (`handleMakeNoteMessage` named once, `controller.openCard()` once).
-   **How the extraction works, since it is a departure worth flagging:** the entry point
-   cannot be imported (`boot()` runs at module scope and names `chrome`), so the test
-   lifts the **live declaration** out of `src/content/main.ts` as text — comments removed
-   first, header anchored to a line start, `export` dropped and TypeScript's annotations
-   erased — and evaluates it with `new Function`, injecting the real `isMakeNoteMessage`
-   from core. The pins therefore execute the shipped function, not a statement about its
-   text; dropping its guard or its `controller.openCard()` call turns the behavioural cases
-   red. The reader throws rather than guessing if the declaration's shape changes.
+```
+    handleMakeNoteMessage(message, controller);
+    return undefined;
+```
 
-Polish findings: 4 **fixed** (`Esc` removed from both `A112` non-trigger lists and stated
-as a close); 5 **fixed**; 6 **fixed** (docblock + the test comment now say the press
-re-measures the anchor box by design and re-reads no selection); 7 **fixed** (the wiring
-case is renamed to what it asserts — the flag is *gone* by design — and the real negative
-was added: a `pointerdown` on the shadow root **outside** the button keeps the flag);
-finding 1 tail **stated, not coded** — the spec now says a flag raised while an `editor`
-stands follows the existing `isHostBusy`/`A68` wiring unchanged and is out of this task's
-scope. My probe (deleting the `showFlag` guard alone) showed no defect in shipped paths:
-`capture()`'s `flag !== null` check, or the early return, covers every reachable sequence,
-which is why the guard ships as an invariant plus the case above rather than as a claimed
-observable.
+was replaced with
+
+```
+    void message; void controller;
+    return undefined;
+```
+
+and `npx vitest run tests/content-make-note-command.spec.ts` was run. Output:
+
+```
+   × the page turns the worker's message into the card (A208, t29-01 AC4) > drives the shipped listener's own call to the handler, not its text
+   × the page turns the worker's message into the card (A208, t29-01 AC4) > keeps the shipped listener calling the handler: the empty body is red
+   ✓ the page turns the worker's message into the card (A208, t29-01 AC4) > keeps the subscription in `main.ts` a subscription and nothing else
+ Test Files  1 failed (1)
+      Tests  2 failed | 17 passed (19)
+```
+
+Under attempt 2 the identical probe was **17/17 green** (review P6) — a measured silent
+failure in which `Alt+N` would stop working with every test passing. It is now red. The
+shipped source was restored from a backup afterwards; `git diff` shows the shipped call in
+place.
+
+### Finding 9 — the counterfactual that reddens the case
+
+**F9a — dropping `|| session !== null` changes nothing (why the clause is redundant).**
+The review measured this at attempt 2 and it is the reason the clause is gone; my
+re-measurement of the *remaining* `showFlag` clause confirms the same mechanism:
+
+- deleting `if (session !== null) return;` from `showFlag` → `tests/content-create-card-controller.spec.ts` **64 passed (64)** (`Tests  64 passed (64)`), i.e. fully green. This is review probe P12, re-measured.
+
+**F9b — the two-clause reduction DOES redden the case** (this is the counterfactual recorded
+in the case comment). Probe applied to `openCard`:
+
+```ts
+function openCard(): void {
+  if (flag === null && session === null) {   // was: if (flag === null)
+    return;
+  }
+  const pending: FlagSession = flag ?? session;   // session fallback body
+  if (pending === null) {
+    return;
+  }
+  hideFlag();
+  open(...);
+}
+```
+
+Output (`npx vitest run tests/content-create-card-controller.spec.ts`):
+
+```
+ FAIL  ... > opens nothing further when a card already stands (the `make-note shortcut` with a card open)
+AssertionError: expected [ …(3) ] to have a length of 2 but got 3
+  ❯ tests/content-create-card-controller.spec.ts:1954:30
+ Tests  1 failed | 63 passed (64)
+```
+
+So the two-clause reduction re-measures the anchor box (2 → 3) over the standing card, which
+the case's `expect(fixture.measured)` length assertion reads back. The review's P3 measured
+the sibling placement assertion instead (`{ left: '8px', top: '8px' }` vs the card's
+`{ left: '100px', top: '126px' }`); both are recorded in the case comment. The shipped source
+was restored; `openCard` carries the single clause.
+
+**F9c — the shipped single clause is what returns.** With the shipped `if (flag === null)`
+guard, the case passes (64/64 in the file): the flag is cleared by `hideFlag()` as the card
+mounts, so the second `openCard()` returns on its first line.
+
+## AC self-check (unchanged from attempt 2; this attempt is test-quality only)
+
+1. flag not card, `Сделать заметку` hint/aria/title — unchanged; still pinned (89 cases red
+   on deleting the `showFlag(...)` call, review P1).
+2. press opens the same session, `0/256`, no focus call, no re-capture — unchanged (`:1841`).
+3. `Esc` / outside / scroll / moved selection close it and write nothing; never repositioned —
+   unchanged (`:2071`, `content-card-events.spec.ts:817`).
+4. `Alt+N` → worker → message → handler → `openCard()`; no flag is a no-op — **now with the
+   listener connection executable** (finding 10). Probe F10 above is the red.
+5. `commands` block pinned field-by-field in `toolchain-contract.spec.ts` — unchanged.
+6. settings gate, `contained own selection`, `A112` door, save/refusal/cap — unchanged;
+   `content-throw-boundaries.spec.ts` green.
+7. Gates: `npm test` 1488/1488, `npm run build` 17 files, `check-agent-config.mjs` 0 errors.
 
 ## Open questions
 
-1. **`tsconfig.spec.json` is red on the baseline.** `tests/content-card-events.spec.ts:443`
-   (a `CreateCardController` stub missing `openCard`/`isFlagShown` — fixed in this
-   attempt), `content-make-note-command.spec.ts:19` (unused `vi` — fixed here) and
-   `tests/popup-window-look.spec.ts:870` (`editorPaths` unused — **not** mine, untouched).
-   `npm run typecheck` is not a gate, so this has never blocked; a one-task cleanup is owed
-   and the third error is out of this brief's scope. I did not touch it.
-2. **The `showFlag` guard has no behavioural pin through the public API.** The nearest the
-   public surface gets is `capture()`'s own early return, and both are now guarded and
-   pinned (`keeps the open card and its draft when a flag is raised from an event` drives
-   the page sequence; probe: deleting the `capture` guard reddens it, deleting the
-   `showFlag` guard alone does not). If a reviewer wants the `showFlag` guard itself
-   red-able, the honest route is a test seam on `capture()`'s internal call — a new
-   exported surface, which I did not invent.
-3. **The `main.ts` extraction in the test is a text lift, not an import.** It is the only
-   shape available for an unimportable entry point, and the harness's own build-script
-   extraction is the precedent. Worth the reviewer's attention as a pattern, since a second
-   use of it would deserve a shared support module rather than a second copy.
+- **Q3 (review): sharing the extraction.** The review asked that the comment-stripping reader
+  be moved to `tests/support/` before its second use. This task stays within the briefed
+  boundary ("tests + one extraction"), so the reader is **copied** (finding 13's wording
+  records exactly that: "copied, deliberately not shared yet") and the extraction lives in
+  the spec file that uses it. Extracting both readers into
+  `tests/support/shipped-function-lift.ts` is a small, self-contained follow-up and is **not**
+  done here; flagging it for the PM rather than widening this task.
+- **Pre-existing debt** (`tests/popup-window-look.spec.ts:870` unused `editorPaths`) is still
+  open and still out of this task's scope.

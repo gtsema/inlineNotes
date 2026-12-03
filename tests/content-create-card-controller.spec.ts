@@ -1913,12 +1913,30 @@ describe('the press mounts the card over the same session (A207, t29-01 AC2)', (
   });
 
   it('opens nothing further when a card already stands (the `make-note shortcut` with a card open)', async () => {
-    // The `openCard` half of "one widget at a time", and the probe-B counterfactual: with
-    // the guard weakened to `if (flag === null) return;` the call below **mounts a second
-    // card** (the flag is gone, so the `flag === null` half answers nothing), which is what
-    // the count and the placement assertions read back. The field is left **empty** on
-    // purpose — a card the reader typed into can no longer be re-opened, because typing
-    // took the caret into it and the kept `pending` is missing the draft.
+    // What this case pins is the **sequence** "`openCard` while a card stands", not a clause
+    // of the guard: `hideFlag()` clears `flag` as the card mounts, so the single
+    // `if (flag === null) return;` the shipped `openCard` carries already answers the whole
+    // sequence and returns here before anything is measured or mounted. The case\'s second
+    // `openCard()` therefore reaches open code and is turned back by its own first line, and
+    // the assertions below read back "the one card that stands was not disturbed".
+    //
+    // The counterfactual that actually reddens this case is the **two-clause reduction**,
+    // measured by the attempt-2 review (its probe P3) and re-measured for this report: with
+    // `if (flag === null) return;` weakened to `if (flag === null && session === null) return;`
+    // **plus** a fallback body that opens from `session` when no flag stands, the second
+    // `openCard()` reaches `open()` over the standing card, measures the empty box again and
+    // rewrites the card\'s placement. Re-measured here: `measured` goes 2 → 3, which the
+    // `expect(fixture.measured)` length assertion below reads back as
+    // "expected [ …(3) ] to have a length of 2 but got 3"; the review\'s P3 measured the
+    // placement assertion instead, `{ left: '8px', top: '8px' }` (a fresh `open` on the empty
+    // box) against the standing card\'s `{ left: '100px', top: '126px' }`.
+    //
+    // The clause this case is **not** sensitive to, and the reason the shipped guard has only
+    // one clause: deleting a hypothetical `|| session !== null` beside `flag === null` leaves
+    // every suite green (measured, probe P2 of the review), because the flag is already gone.
+    // The field is left **empty** on purpose — a card the reader typed into can no longer be
+    // re-opened, because typing took the caret into it and the kept `pending` is missing the
+    // draft.
     const fixture = mount(selection('p1', 4, 15));
     await seedAuthor(fixture.port);
     await fixture.controller.capture();
@@ -1970,20 +1988,17 @@ describe('the press mounts the card over the same session (A207, t29-01 AC2)', (
     expect(writesOtherThanSettings(fixture.port)).toHaveLength(writesBeforeSecondCapture);
   });
 
-  it('keeps `showFlag` itself honest: the guard answers the direct path, not only `capture`', async () => {
-    // The counterfactual of the case above, and the reason it is a case of its own: the
-    // **call site** decides which one of the two guards the case can see. `capture()`'s own
-    // early return runs first, so a `showFlag` whose guard was deleted is invisible to the
-    // page sequence — and the guard is still load-bearing for the one path that reaches
-    // `showFlag` without going through `capture`'s first line: the `openCard` press on a
-    // flag whose card is gone. That path is driven here by handing the controller a fresh
-    // selection **through the flag the widget already holds**, which is the only way a
-    // standing flag's `openCard` can be re-entered.
-    //
-    // The probe: with `if (session !== null) return;` deleted from `showFlag`, the second
-    // `capture()` below mounts a flag **beside** the open card (its `capture()` early return
-    // covers `flag !== null`, and the flag is null here) and `hideFlag` clears the card's
-    // placement — so the flag-node and textarea assertions read the difference.
+  it('keeps `showFlag` itself honest: the state a card-standing settle produces', async () => {
+    // What this case reads is the **state**, not a clause of the guard: a second `capture()`
+    // while a card stands must leave one card, no flag, one textarea and the draft, whatever
+    // line stops it. Measured: it is `capture()`'s own early return that stops it, and
+    // deleting `showFlag`'s `if (session !== null) return;` leaves this whole file 64/64
+    // green (the attempt-2 review's probe P12; re-measured for this report), because
+    // `capture()` returns on `session !== null || flag !== null` before it ever calls
+    // `showFlag`. The clause is therefore the invariant "one widget stands at a time",
+    // stated where a widget is made (see the `showFlag` docblock) and **not** a line any
+    // shipped path is stopped by — so this case pins the state, and the comment above the
+    // guard in the source says the same in the same words.
     const fixture = mount(selection('p1', 4, 15));
     await seedAuthor(fixture.port);
     await fixture.controller.capture();
@@ -1991,19 +2006,18 @@ describe('the press mounts the card over the same session (A207, t29-01 AC2)', (
     await typeDraft(fixture.overlay, 'a draft that must survive');
 
     // A second `capture()` is the call `showFlag` is reached from when nothing stands — and
-    // with the card standing, the only other route into `showFlag` is a direct one, which
-    // shipped code has no caller for. So this case reads the **invariant** the guard
-    // states, from the state the page can produce: one card, no flag, no extra write.
+    // with the card standing, no shipped caller reaches `showFlag` at all, because
+    // `capture()` returns early. So this case reads the **state** the page can produce: one
+    // card, no flag, no extra write.
     await fixture.controller.capture();
     expect(fixture.overlay.root.querySelectorAll(`.${FLAG_BUTTON_CLASS}`)).toHaveLength(0);
     expect(fixture.overlay.root.querySelectorAll(`.${CARD_CLASS}`)).toHaveLength(1);
     expect(inputOf(fixture.overlay).value).toBe('a draft that must survive');
     expect(fixture.controller.isFlagShown()).toBe(false);
     expect(fixture.controller.isOpen()).toBe(true);
-    // The one-shot negatives the page really can observe, stated where the review's probe
-    // said the old case was dead: a flag node, a second card, a second textarea and a
-    // placement cleared by a `hideFlag` nobody asked for are each an observable that only
-    // the `showFlag` guard can suppress.
+    // The one-shot negatives the page really can observe: a flag node, a second card, a
+    // second textarea and a placement cleared by a `hideFlag` nobody asked for are each an
+    // observable of the state the settle must not produce.
     expect(fixture.overlay.root.querySelectorAll('textarea')).toHaveLength(1);
     expect(fixture.overlay.root.querySelector(`.${FLAG_ROOT_CLASS}`)?.children.length ?? 0).toBe(0);
   });

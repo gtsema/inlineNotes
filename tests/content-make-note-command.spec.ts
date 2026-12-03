@@ -238,8 +238,9 @@ describe('the page turns the worker\'s message into the card (A208, t29-01 AC4)'
    * reaches for `chrome.storage` and a shadow host the moment this file is collected. So
    * the declaration is lifted the way `tests/support/build-script-guards.ts` lifts a guard
    * out of the build script — comments removed first, pattern anchored to a line start
-   * (that module's own reader is reused, so this file carries no second copy of the
-   * comment-stripping rule) — and the pins then execute the **live** function, not a
+   * (this file's reader is **copied** from that module rather than imported — deliberately
+   * not shared yet: the harness pins its own exact exported-function set, and that pin is not
+   * this task's to widen) — and the pins then execute the **live** function, not a
    * statement about its text. Renaming or inlining `handleMakeNoteMessage` is a failing
    * test rather than a passing scan; dropping its `isMakeNoteMessage` guard, or its
    * `controller.openCard()` call, turns the behavioral cases below red.
@@ -257,6 +258,89 @@ describe('the page turns the worker\'s message into the card (A208, t29-01 AC4)'
       recognise: (message: unknown) => boolean,
     ) => (message: unknown, controller: CreateCardController) => void;
     return factory(isMakeNoteMessage);
+  }
+
+  /**
+   * The **shipped listener body**, lifted out of `src/content/main.ts` the same way and for
+   * the same reason as the handler above.
+   *
+   * This is the pin the review of attempt 2 owed (its finding 10): the seam between the
+   * worker's message and the handler used to be a body inlined inside `boot()`'s
+   * subscription, pinned only by a grep of this file's text, and the review measured that
+   * replacing it with `void message; void controller;` left this whole spec 17/17 green —
+   * `Alt+N` would stop working with every test passing. Attempt 3 shipped
+   * `pageMessageListener(controller)` and `boot()` calls it inside the existing `try`, so the
+   * body is reachable from a test as a factory over the real controller.
+   *
+   * The lift stops at the **returned arrow**, and its shape is what the reader is allowed to
+   * assume: the outer declaration names one parameter (`controller`), announces a function
+   * whose parameter is `(message` and whose body ends with `return undefined;`. A body that
+   * changed shape therefore makes this reader **throw** rather than hand back dead text,
+   * on the same loud-failure principle `tests/support/build-script-guards.ts` follows.
+   *
+   * A source scan of `main.ts` cannot be the pin here, and this spec says so with a probe
+   * rather than with prose (see the case below): the scan is satisfied by the handler's own
+   * declaration, so it is a one-sided ceiling. What this lift executes is the connection.
+   */
+  function loadPageListener(
+    controller: CreateCardController,
+  ): (message: unknown) => undefined {
+    const source = shippedSourceOf('src/content/main.ts');
+    const withoutComments = source
+      .replaceAll(/\/\*[\s\S]*?\*\//g, '')
+      .replaceAll(/^[ \t]*\/\/[^\n]*/gm, '');
+    const declaration = withoutComments.indexOf('export function pageMessageListener(');
+    if (declaration === -1) {
+      throw new Error('src/content/main.ts declares no top-level pageMessageListener');
+    }
+    if (withoutComments.slice(0, declaration).split('\n').pop()?.trim() !== '') {
+      throw new Error('the pageMessageListener of src/content/main.ts is not line-anchored');
+    }
+    // The declaration ends at its closing brace, which is the `\n}` the handler reader uses
+    // too. Inside it, the returned arrow is what has to exist: a body that no longer returns
+    // one `(message) => …` function is a shape this reader refuses.
+    const closing = withoutComments.indexOf('\n}', declaration);
+    if (closing === -1) {
+      throw new Error('the pageMessageListener of src/content/main.ts has no closing brace');
+    }
+    const declarationText = withoutComments.slice(declaration, closing + 2);
+    if (!declarationText.includes('return (message')) {
+      throw new Error(
+        'the shipped pageMessageListener no longer returns one `(message) => …` arrow',
+      );
+    }
+    // The `export` is dropped: `new Function` evaluates a function body, where `export` is
+    // not valid.
+    const listenerSource = eraseListenerTypeAnnotations(
+      declarationText.replace(/^export /, ''),
+    );
+    const factory = new Function(
+      'handleMakeNoteMessage',
+      `${listenerSource}\nreturn pageMessageListener;`,
+    ) as (
+      handler: (message: unknown, controller: CreateCardController) => void,
+    ) => (controller: CreateCardController) => (message: unknown) => undefined;
+    // The declaration is evaluated with the **shipped** decision it calls, spelled here from
+    // the shipped handler's own contract (one message in, the controller asked) rather than
+    // from its text: what is exercised is the connection, and the decision itself is pinned
+    // by the four cases above. `boot()` supplies the controller the same way.
+    return factory((message: unknown, target: CreateCardController): void => {
+      target.openCard();
+      void message;
+    })(controller);
+  }
+
+  /**
+   * Erases the type annotations of a lifted listener declaration, exactly as the harness's
+   * own extractor does for the handler and with the same limits stated: it is a small fixed
+   * table, not a TypeScript parse, so a declaration whose annotations changed shape makes
+   * the reader above throw rather than evaluate dead text.
+   */
+  function eraseListenerTypeAnnotations(declaration: string): string {
+    return declaration
+      .replaceAll(': CreateCardController', '')
+      .replaceAll(': (message: unknown) => undefined', '')
+      .replaceAll('(message: unknown): undefined =>', '(message) =>');
   }
 
   /** A stand-in the cases read instead of inspecting the lifted function's body. */
@@ -387,15 +471,84 @@ describe('the page turns the worker\'s message into the card (A208, t29-01 AC4)'
     expect(overlay.host.hidden).toBe(false);
   });
 
+  it("drives the shipped listener's own call to the handler, not its text", () => {
+    // The pin finding 10 of the attempt-2 review asked for, executed rather than scanned.
+    // `loadPageListener` lifts the shipped subscription body and reveals the arrow
+    // `pageMessageListener` returns, so what runs here is the connection the extension will
+    // really use: the worker's message in, the handler called, against a recording
+    // controller.
+    const recorded = recordingController();
+    const listener = loadPageListener(recorded.controller);
+
+    expect(listener(makeNoteMessage())).toBeUndefined();
+    expect(recorded.openCards()).toBe(1);
+  });
+
+  it('keeps the shipped listener calling the handler: the empty body is red', () => {
+    // The counterfactual of the case above, and the acceptance the brief of attempt 3
+    // states as the deliverable under an older shape of the test: the shipped listener must
+    // still be the connection between the message and the handler. Replacing the arrow's
+    // body with `void message;` — which is what the review measured as a *silent* failure
+    // when the body sat inlined in `boot()` — has to be a failing case, not a passing scan.
+    //
+    // Why the probe is synthesized: a shipped-source probe has to be run by hand (that is
+    // the shape of every probe in this project's reports), and this case is the same red
+    // signal turned into an assertion the suite keeps running forever. It perturbs the
+    // **same sealed declaration per verbatim text**, so it is not a re-implementation
+    // drifting from the shipped one: change `main.ts` and this case stops proving what its
+    // comment says, while the case above keeps failing if the change drops the call.
+    const source = shippedSourceOf('src/content/main.ts');
+    const shipped =
+      '    handleMakeNoteMessage(message, controller);\n    return undefined;';
+    expect(source).toContain(shipped);
+    const declaration = source.indexOf('export function pageMessageListener(');
+    if (declaration === -1) {
+      throw new Error('src/content/main.ts declares no top-level pageMessageListener');
+    }
+    const planted = '    void message;\n    void controller;\n    return undefined;';
+    // Only the declaration is lifted, because the module body calls `boot()` and this file is
+    // a module of its own: what is executed here is the mutated shipped factory, nothing else.
+    const closing = source.indexOf('\n}', declaration);
+    if (closing === -1) {
+      throw new Error('the pageMessageListener of src/content/main.ts has no closing brace');
+    }
+    const mutated = source
+      .slice(declaration, closing + 2)
+      .replace(shipped, planted)
+      .replace(/^export /, '');
+    const recorded = recordingController();
+    const probe = new Function(
+      'handleMakeNoteMessage',
+      `${eraseListenerTypeAnnotations(mutated)}\nreturn pageMessageListener;`,
+    ) as (
+      handler: (message: unknown, target: CreateCardController) => void,
+    ) => (target: CreateCardController) => (message: unknown) => undefined;
+    const plantedListener = probe(
+      (message: unknown, target: CreateCardController): void => {
+        target.openCard();
+        void message;
+      },
+    )(recorded.controller);
+
+    plantedListener(makeNoteMessage());
+    expect(recorded.openCards()).toBe(0);
+  });
+
   it('keeps the subscription in `main.ts` a subscription and nothing else', () => {
-    // The half the extracted handler does **not** carry, and the reason the extraction is
-    // worth having: `main.ts` must still install the listener inside one guard, and the
-    // decision must not quietly grow a second copy beside it. Both shapes are pinned as
-    // text here because neither is reachable from a unit test; the behavior of the decision
-    // is pinned by the four cases above, against the live function.
+    // The half neither extraction carries, and the reason the extractions are worth having:
+    // `main.ts` must still install the listener inside one guard, and the decision must not
+    // quietly grow a second copy beside it. The guard stays text (a `chrome` subscription is
+    // not reachable from a unit test), the **connection** is the two cases above, and the
+    // ceiling below is only a ceiling: it is satisfied by the handler's own declaration, so
+    // it catches an added call and never a dropped one.
     const source = readFileSync(join(projectRoot, 'src', 'content', 'main.ts'), 'utf8');
     expect(source).toContain('handleMakeNoteMessage');
     expect(source).toContain('chrome.runtime.onMessage.addListener');
+    // The subscription is the **factory's** call and not a body of its own: the arrow that
+    // connects the message to the handler lives in `pageMessageListener`, so `boot()` cannot
+    // grow a second copy of the decision unnoticed.
+    expect(source.match(/chrome\.runtime\.onMessage\.addListener\(pageMessageListener\(/g) ?? [])
+      .toHaveLength(1);
     // The decisions live in the handler: no other place in this file asks for the message
     // or the open, so a second answerer cannot appear unnoticed.
     expect(source.match(/controller\.openCard\(\)/g) ?? []) .toHaveLength(1);
