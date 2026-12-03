@@ -80,9 +80,12 @@
  * `make-note shortcut` reaches (`A208`). Two phases, one session: the selection read, the
  * settings gate (`A31`), the `contained own selection` silence (`A103`), the span capture
  * and the anchor measurement all still happen once, in `capture`, and `openCard` reuses
- * their outcome. Nothing is re-read at the press: the card stands over the boundaries the
- * flag was raised for, not over whatever the page holds a moment later, so a press can
- * never store a note on words the reader did not point at. `openCard` makes **no focus
+ * their **boundaries**: the page selection is never re-read at the press, so the card stands
+ * over the words the flag was raised for and a press can never store a note on whatever the
+ * reader's caret wandered to. The **anchor box**, by contrast, is measured again at the
+ * press (`measuredBoxOf`) from the fragments the capture kept: the same measurement that
+ * decided whether a widget appears at all (`A64`) decides where this one goes, because a box
+ * is a fact about the page **now** (`A30`) and the page may have moved under a standing flag. `openCard` makes **no focus
  * call** either (`A111` unchanged by this task): the caret still arrives only by typing
  * (`A112`). The flag is removed as the card mounts, because one widget stands at a time,
  * and the flag's lifetime is the card's (`A32`): `close` closes whichever of the two
@@ -301,12 +304,22 @@ export function createCreateCardController(
    * flags in the shadow root; it holds the captured selection for `openCard` and nothing
    * else. No focus call runs here either — a flag the reader did not ask for must not move
    * the caret, and the flag holds nothing to type into (`A111`).
+   *
+   * `session` is not asked here, and the guard is not redundant: the **only** shipped
+   * caller of `openCard` is reached from a page event that asks a different question
+   * ("is a widget open" rather than "is this the widget whose card is not open"), and a
+   * raise over an open card would mount a second widget inside the card's place. The rule
+   * is the spec's "one widget stands at a time", stated where a widget is made rather than
+   * only at the door that opens one.
    */
   function showFlag(
     selection: CapturedSelection,
     authorName: string,
     anchorBox: Box | null,
   ): void {
+    if (session !== null) {
+      return;
+    }
     hideFlag();
     flag = {
       range: selection.range,

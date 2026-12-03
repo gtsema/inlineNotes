@@ -68,6 +68,34 @@ import {
 } from '../core/foreign-hidden-store';
 import { PAGE_NOTES_UPDATED_MESSAGE } from '../core/page-notes-query';
 import { isMakeNoteMessage } from '../core/make-note-command';
+import type { CreateCardController } from './overlay/create-card-controller';
+
+/**
+ * The page's answer to one `make-note` message (ruling `A208`, task `t29-01`): open the
+ * `selection card` over the standing `note flag`, and leave every other message alone.
+ *
+ * It is a module-level function and not a closure of `boot()` on purpose. Inside the entry
+ * point this three-line decision was shipped but untestable — the only reachable entry was
+ * a `chrome.runtime.onMessage` subscription no unit test can inject into — so the review of
+ * `t29-01` (finding 3) found the shortcut's end-to-end path pinned by a grep of `main.ts`'s
+ * source text and nothing else. Lifted here, the exported shipped handler is driven directly
+ * by `tests/content-make-note-command.spec.ts` with the **worker's** own message generator
+ * (`makeNoteMessage()` of `src/core/make-note-command.ts`) and a real controller.
+ *
+ * Two rules and no third one: a message this document does not own changes nothing (the
+ * `A167` channel beside this listener keeps its own answer shape, and a document holds two
+ * listeners), and an owned message asks the controller, which is where "no flag standing is
+ * a no-op" actually lives (`openCard` answers it) — this function decides nothing about
+ * flags, cards or focus.
+ */
+export function handleMakeNoteMessage(
+  message: unknown,
+  controller: CreateCardController,
+): void {
+  if (isMakeNoteMessage(message)) {
+    controller.openCard();
+  }
+}
 
 function boot(): void {
   const overlay = ensureOverlayHost();
@@ -330,17 +358,21 @@ function boot(): void {
   // compares `Alt+N` anywhere — so the reader's rebinding in
   // `chrome://extensions/shortcuts` works without a shipped change.
   //
-  // The controller answers for the rule, not this wiring: no flag standing is a no-op, and
-  // the open card makes no focus call (`A111`). The message is sent **back** the other way
-  // from the popup's question above, so this listener answers nothing (`undefined`) — a
-  // sender that needs an answer has no business here, and the `A167` channel keeps the one
-  // answer shape of this document. The same `try` guards the subscription, for the same
-  // reason: a frame with no runtime API stays silent.
+  // The decision itself is the pure handler below (`handleMakeNoteMessage`), not this
+  // wiring: the brief of task `t29-01` attempt 2 moved it out of `boot()` so
+  // `tests/content-make-note-command.spec.ts` can drive the message the worker really
+  // sends into the controller a real page holds, instead of grepping this file's text for
+  // the two calls. What remains here is a subscription and a guard — the two lines a test
+  // could never inject, and the same pair the popup's question listener above carries.
+  //
+  // The message is sent **back** the other way from the popup's question above, so this
+  // listener answers nothing (`undefined`) — a sender that needs an answer has no business
+  // here, and the `A167` channel keeps the one answer shape of this document. The same
+  // `try` guards the subscription, for the same reason: a frame with no runtime API stays
+  // silent.
   try {
     chrome.runtime.onMessage.addListener((message: unknown) => {
-      if (isMakeNoteMessage(message)) {
-        controller.openCard();
-      }
+      handleMakeNoteMessage(message, controller);
       return undefined;
     });
   } catch {

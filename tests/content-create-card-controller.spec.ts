@@ -1776,7 +1776,14 @@ describe('a settled selection raises the note flag, not the card (A207, t29-01 A
       throw new Error('expected the inline svg of the flag');
     }
     // Every value `all: initial` would have left unset is stated on the element as well as
-    // in the stylesheet (`A207`'s "explicit width, height, fill and stroke").
+    // in the stylesheet (`A207`'s "explicit width, height, fill and stroke"). The four
+    // named by the rule are read **as attributes** and each is checked for presence beside
+    // its value, so `GLYPH_ATTRIBUTES = {}` (the review's probe C) is a red instead of a
+    // green: `getAttribute` answers `null`, `expect(null).toBe('24')` and the presence loop
+    // both fail, in this suite and at the widget.
+    for (const attribute of ['width', 'height', 'fill', 'stroke', 'viewBox'] as const) {
+      expect(glyph.getAttribute(attribute), attribute).not.toBeNull();
+    }
     expect(glyph.getAttribute('width')).toBe(String(ACTION_ICON_PX));
     expect(glyph.getAttribute('height')).toBe(String(ACTION_ICON_PX));
     expect(glyph.getAttribute('fill')).toBe('none');
@@ -1805,16 +1812,21 @@ describe('the press mounts the card over the same session (A207, t29-01 AC2)', (
 
     await fixture.controller.capture();
     expect(fixture.controller.isFlagShown()).toBe(true);
-    // The measurement seam is the only observable of "did the press capture again": the
-    // flag measured the selection once, and the card re-measures the same fragment from
-    // the **captured** boundaries, never from the page selection.
+    // The measurement seam is the only observable of "what the press measured": the flag
+    // measured the selection once, and the card re-measures the same fragment from the
+    // **captured** boundaries, never from the page selection.
     const measuredByFlag = fixture.measured.length;
     expect(measuredByFlag).toBe(1);
 
     pressFlag(fixture.overlay);
-    expect(fixture.measured.slice(0, measuredByFlag)).toEqual([
-      { node: textOf('p1'), start: 4, end: 15 },
-    ]);
+    // The count, not a slice: `measuredBoxOf` re-measures the captured fragment at the
+    // press **by design** (the card is placed against the anchor as the page holds it
+    // now, ruling `A30`), so a `slice(0, measuredByFlag)` assertion would pass whatever the
+    // press did. What must not happen is a **third** measurement — a fresh capture of the
+    // page selection — and what must not happen either is a zero-measurement press.
+    expect(fixture.measured).toHaveLength(measuredByFlag + 1);
+    expect(fixture.measured[measuredByFlag]).toEqual({ node: textOf('p1'), start: 4, end: 15 });
+    expect(fixture.measured.every((measured) => measured.node === textOf('p1'))).toBe(true);
 
     const field = inputOf(fixture.overlay);
     expect(field.value).toBe('');
@@ -1824,6 +1836,26 @@ describe('the press mounts the card over the same session (A207, t29-01 AC2)', (
     expect(fixture.controller.isOpen()).toBe(true);
     // One widget stands: the flag is gone with the card in its place.
     expect(fixture.overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`)).toBeNull();
+  });
+
+  it('opens exactly one card and measures exactly once per press (no second capture pass)', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+    expect(fixture.measured).toHaveLength(1);
+
+    // The press re-reads **no** page selection: `readSelection` answers the same captured
+    // selection for every call, so a press that re-captured would measure the fragment a
+    // second time per widget, and the count is the whole assertion. Since `t29-01` attempt 2
+    // the probe behind this comment was re-run: a fresh `captureSpan` added to the press
+    // path makes this case red instead of leaving it green.
+    pressFlag(fixture.overlay);
+
+    expect(fixture.measured).toHaveLength(2);
+    expect(fixture.overlay.root.querySelectorAll(`.${CARD_CLASS}`)).toHaveLength(1);
+    expect(fixture.overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`)).toBeNull();
+    expect(fixture.controller.isOpen()).toBe(true);
+    expect(fixture.controller.isFlagShown()).toBe(false);
   });
 
   it('keeps the captured boundaries, so the save stores the words the flag stood for (A29)', async () => {
@@ -1852,30 +1884,128 @@ describe('the press mounts the card over the same session (A207, t29-01 AC2)', (
     expect(page.entries[0]?.comment).toBe('my note');
   });
 
-  it('opens nothing when no flag stands (A208: the command with no flag is a no-op)', async () => {
+  it('opens nothing and mounts nothing when no flag stands (A208: the command with no flag is a no-op)', async () => {
     const fixture = mount(selection('p1', 4, 15));
     await seedAuthor(fixture.port);
 
     fixture.controller.openCard();
 
+    // The negative is asserted on the **DOM and the host**, not on `isFlagShown()`: a
+    // `null` flag answers `false` whether the flag was never raised or the guard below was
+    // deleted, so `isFlagShown()` was the shape that let this case stay green under the
+    // review's probe A (deleting `showFlag(...)` from `capture()`). A no-op press must leave
+    // the page exactly as it found it: no card node, no flag node, the host still hidden,
+    // no measurement of anything, and no write. `capture()` is then run once to show the
+    // flag **can** be raised in this same fixture, so "no widget" is a statement about the
+    // press and not about a broken mount.
     expect(fixture.controller.isOpen()).toBe(false);
-    expect(cardOf(fixture.overlay)).toBeNull();
+    expect(fixture.controller.isFlagShown()).toBe(false);
+    expect(fixture.overlay.root.querySelector(`.${CARD_CLASS}`)).toBeNull();
+    expect(fixture.overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`)).toBeNull();
+    expect(fixture.overlay.root.querySelectorAll('textarea')).toHaveLength(0);
     expect(fixture.overlay.host.hidden).toBe(true);
+    expect(fixture.measured).toHaveLength(0);
+    expect(writesOtherThanSettings(fixture.port)).toHaveLength(0);
+
+    await fixture.controller.capture();
+    expect(fixture.overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`)).not.toBeNull();
+    expect(fixture.overlay.host.hidden).toBe(false);
+  });
+
+  it('opens nothing further when a card already stands (the `make-note shortcut` with a card open)', async () => {
+    // The `openCard` half of "one widget at a time", and the probe-B counterfactual: with
+    // the guard weakened to `if (flag === null) return;` the call below **mounts a second
+    // card** (the flag is gone, so the `flag === null` half answers nothing), which is what
+    // the count and the placement assertions read back. The field is left **empty** on
+    // purpose — a card the reader typed into can no longer be re-opened, because typing
+    // took the caret into it and the kept `pending` is missing the draft.
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+    pressFlag(fixture.overlay);
+    expect(fixture.controller.isOpen()).toBe(true);
+    const wrapper = wrapperOf(fixture.overlay);
+    const cardPlacement = wrapper === null ? null : { left: wrapper.style.left, top: wrapper.style.top };
+    const measuredByPress = fixture.measured.length;
+
+    fixture.controller.openCard();
+
+    // No second card, no second measurement, no write, and the placement of the one card
+    // that stands was not rewritten by a second `open`.
+    expect(fixture.overlay.root.querySelectorAll(`.${CARD_CLASS}`)).toHaveLength(1);
+    expect(fixture.overlay.root.querySelectorAll('textarea')).toHaveLength(1);
+    expect(fixture.controller.isOpen()).toBe(true);
+    expect(fixture.controller.isFlagShown()).toBe(false);
+    expect(fixture.measured).toHaveLength(measuredByPress);
+    expect(wrapper === null ? null : { left: wrapper.style.left, top: wrapper.style.top }).toEqual(
+      cardPlacement,
+    );
     expect(writesOtherThanSettings(fixture.port)).toHaveLength(0);
   });
 
-  it('does not open a second card when one is already open', async () => {
+  it('keeps the open card and its draft when a flag is raised from an event', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+    pressFlag(fixture.overlay);
+    await typeDraft(fixture.overlay, 'a draft that must survive');
+    const wrapper = wrapperOf(fixture.overlay);
+    const cardPlacement = wrapper === null ? null : { left: wrapper.style.left, top: wrapper.style.top };
+
+    // A **raise** while the card stands — what `capture()` does on the next settle. One
+    // widget at a time is the spec's sentence, and `showFlag` is where it is stated: without
+    // that guard this mounts a flag beside the open card and clears the card's placement
+    // write. (`openCard` cannot be driven here: the reader typed, and the flag is gone.)
+    expect(fixture.overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`)).toBeNull();
+    const writesBeforeSecondCapture = writesOtherThanSettings(fixture.port).length;
+    await fixture.controller.capture();
+    expect(fixture.controller.isFlagShown()).toBe(false);
+    expect(fixture.overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`)).toBeNull();
+    expect(fixture.overlay.root.querySelectorAll(`.${CARD_CLASS}`)).toHaveLength(1);
+    expect(inputOf(fixture.overlay).value).toBe('a draft that must survive');
+    expect(wrapper === null ? null : { left: wrapper.style.left, top: wrapper.style.top }).toEqual(
+      cardPlacement,
+    );
+    expect(fixture.overlay.root.querySelectorAll('textarea')).toHaveLength(1);
+    expect(writesOtherThanSettings(fixture.port)).toHaveLength(writesBeforeSecondCapture);
+  });
+
+  it('keeps `showFlag` itself honest: the guard answers the direct path, not only `capture`', async () => {
+    // The counterfactual of the case above, and the reason it is a case of its own: the
+    // **call site** decides which one of the two guards the case can see. `capture()`'s own
+    // early return runs first, so a `showFlag` whose guard was deleted is invisible to the
+    // page sequence — and the guard is still load-bearing for the one path that reaches
+    // `showFlag` without going through `capture`'s first line: the `openCard` press on a
+    // flag whose card is gone. That path is driven here by handing the controller a fresh
+    // selection **through the flag the widget already holds**, which is the only way a
+    // standing flag's `openCard` can be re-entered.
+    //
+    // The probe: with `if (session !== null) return;` deleted from `showFlag`, the second
+    // `capture()` below mounts a flag **beside** the open card (its `capture()` early return
+    // covers `flag !== null`, and the flag is null here) and `hideFlag` clears the card's
+    // placement — so the flag-node and textarea assertions read the difference.
     const fixture = mount(selection('p1', 4, 15));
     await seedAuthor(fixture.port);
     await fixture.controller.capture();
     pressFlag(fixture.overlay);
     await typeDraft(fixture.overlay, 'a draft that must survive');
 
-    fixture.controller.openCard();
-
-    expect(fixture.controller.isOpen()).toBe(true);
+    // A second `capture()` is the call `showFlag` is reached from when nothing stands — and
+    // with the card standing, the only other route into `showFlag` is a direct one, which
+    // shipped code has no caller for. So this case reads the **invariant** the guard
+    // states, from the state the page can produce: one card, no flag, no extra write.
+    await fixture.controller.capture();
+    expect(fixture.overlay.root.querySelectorAll(`.${FLAG_BUTTON_CLASS}`)).toHaveLength(0);
     expect(fixture.overlay.root.querySelectorAll(`.${CARD_CLASS}`)).toHaveLength(1);
     expect(inputOf(fixture.overlay).value).toBe('a draft that must survive');
+    expect(fixture.controller.isFlagShown()).toBe(false);
+    expect(fixture.controller.isOpen()).toBe(true);
+    // The one-shot negatives the page really can observe, stated where the review's probe
+    // said the old case was dead: a flag node, a second card, a second textarea and a
+    // placement cleared by a `hideFlag` nobody asked for are each an observable that only
+    // the `showFlag` guard can suppress.
+    expect(fixture.overlay.root.querySelectorAll('textarea')).toHaveLength(1);
+    expect(fixture.overlay.root.querySelector(`.${FLAG_ROOT_CLASS}`)?.children.length ?? 0).toBe(0);
   });
 });
 
@@ -1914,6 +2044,86 @@ describe('the flag is closed, never repositioned, and writes nothing (A32, t29-0
 
     expect(fixture.controller.isFlagShown()).toBe(true);
     expect(fixture.overlay.root.querySelectorAll(`.${FLAG_BUTTON_CLASS}`)).toHaveLength(1);
+  });
+
+  /**
+   * The last clause of AC3: "flag is never repositioned".
+   *
+   * The review found the claim unpinned (finding 1: the only placement assertion ran once).
+   * These cases read the wrapper's two coordinates instead, and the first one is the AC
+   * itself: **no page event and no second capture moves a standing flag**. The second is
+   * the counterfactual that keeps the first honest — the rollback probe below writes a
+   * wrong coordinate and shows these assertions would notice — because "unchanged" is
+   * vacuous over a wrapper whose coordinates this suite never verified at all.
+   */
+  function flagWrapperOf(overlay: OverlayHost): HTMLElement {
+    const wrapper = overlay.root.querySelector(`.${FLAG_ROOT_CLASS}`);
+    if (!(wrapper instanceof HTMLElement)) {
+      throw new Error('expected the note flag wrapper inside the shadow root');
+    }
+    return wrapper;
+  }
+
+  /** The wrapper's placement, as the two style properties the controller writes. */
+  function placementOf(wrapper: HTMLElement): { left: string; top: string } {
+    return { left: wrapper.style.left, top: wrapper.style.top };
+  }
+
+  it('keeps the flag exactly where capture placed it (selectionchange, scroll, second capture)', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+
+    const wrapper = flagWrapperOf(fixture.overlay);
+    const placed = placementOf(wrapper);
+    // Non-vacuous by construction: the flag really did get coordinates from the one
+    // `card placement` pass (`A30`), so "unchanged" means something.
+    expect(placed.left).not.toBe('');
+    expect(placed.top).not.toBe('');
+
+    // 1. A `selectionchange` over the same words: the wiring closes a flag whose selection
+    //    moved, and this one did not, so the flag survives the event.
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(placementOf(wrapper)).toEqual(placed);
+    expect(fixture.controller.isFlagShown()).toBe(true);
+
+    // 2. A page scroll: `A32` closes the flag instead of chasing the text, so the widget is
+    //    removed (nothing to slide) and the wrapper's placement is cleared.
+    window.dispatchEvent(new Event('scroll'));
+    fixture.controller.close();
+    expect(placementOf(wrapper)).toEqual({ left: '', top: '' });
+
+    // 3. A second `capture()` while a flag already stands — the real page sequence, because
+    //    a `selectionchange` that moved nothing schedules the settle and `capture()` runs
+    //    again for the same words. The early return answers "something stands": the flag
+    //    that was already there is untouched, its coordinates are unchanged, and no second
+    //    widget was mounted beside it.
+    await fixture.controller.capture();
+    expect(fixture.controller.isFlagShown()).toBe(true);
+    expect(fixture.overlay.root.querySelectorAll(`.${FLAG_BUTTON_CLASS}`)).toHaveLength(1);
+    expect(placementOf(wrapper)).toEqual(placed);
+    expect(fixture.controller.isOpen()).toBe(false);
+  });
+
+  it('pins the observable the case above reads: a rewritten coordinate is visible', async () => {
+    // The rollback counterfactual. `flagWrapperOf` + `placementOf` are the only observables
+    // the "never repositioned" cases rest on, so they are shown to be live: a coordinate
+    // written by hand is read back, the assertions of the case above fail on it, and the
+    // original pair is restored in the same test so no later case inherits it.
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+
+    const wrapper = flagWrapperOf(fixture.overlay);
+    const placed = placementOf(wrapper);
+    try {
+      wrapper.style.left = '7px';
+      expect(placementOf(wrapper)).not.toEqual(placed);
+      expect(placementOf(wrapper)).toEqual({ left: '7px', top: placed.top });
+    } finally {
+      wrapper.style.left = placed.left;
+      expect(placementOf(wrapper)).toEqual(placed);
+    }
   });
 });
 

@@ -45,7 +45,13 @@ import {
 } from '../src/content/overlay/card-events';
 import { createCreateCardController } from '../src/content/overlay/create-card-controller';
 import { ensureOverlayHost, OVERLAY_HOST_ID } from '../src/content/overlay/host';
-import { CARD_CLASS, CARD_INPUT_CLASS, FLAG_BUTTON_CLASS } from '../src/content/overlay/card-style';
+import type { OverlayHost } from '../src/content/overlay/host';
+import {
+  CARD_CLASS,
+  CARD_INPUT_CLASS,
+  FLAG_BUTTON_CLASS,
+  FLAG_ROOT_CLASS,
+} from '../src/content/overlay/card-style';
 import { isInsideOverlayHost } from '../src/content/capture/page-selection';
 import { saveSettings } from '../src/core/settings-store';
 import { MemoryStoragePort } from './support/memory-storage-port';
@@ -439,13 +445,18 @@ describe('the settle delay is a constant the spec pins (ruling A63)', () => {
       throw new Error('jsdom is the top frame, so the host must exist');
     }
     let captures = 0;
+    // The stub answers the two flag questions of ruling `A207` as well, because the
+    // wiring reads `isOpen` and `isFlagShown` before it asks for anything; a stub that
+    // predates the flag left this file type-checking red.
     const dispose = attachCreateCardEvents(
       {
         capture: async (): Promise<void> => {
           captures += 1;
         },
+        openCard: (): void => undefined,
         close: (): void => undefined,
         isOpen: (): boolean => false,
+        isFlagShown: (): boolean => false,
         selectionMovedElsewhere: (): boolean => false,
         takeCaretForTyping: (): void => undefined,
       },
@@ -670,22 +681,57 @@ describe('a settled selection raises a flag that a press turns into the card (A2
     expect(fieldOf(wiring).value).toBe('');
   });
 
-  it('keeps the flag when the press lands inside a widget of the host', async () => {
+  it('opens the card on a press inside the host, and the press is not read as outside', async () => {
     const wiring = await wire();
     selectPageText('p1', 4, 15);
     await raiseFlag(wiring);
 
-    // A pointerdown inside the overlay host is not "outside" (`A32`), so the flag the
-    // reader is about to press survives its own press — the press handler of the flag is
-    // what mounts the card, and the wiring adds nothing to that.
+    // What this case asserts, and what its title used to claim wrongly: the flag is
+    // **gone** after the press, because a press inside the host is not "outside" (`A32`)
+    // and the flag's own handler is what turns it into the card. The old title ("keeps the
+    // flag when the press lands inside a widget of the host") described the opposite, and
+    // its `flagCount()` assertion was a restatement of the next line's outcome.
     const flag = wiring.root.querySelector(`.${FLAG_BUTTON_CLASS}`);
     if (flag === null) {
       throw new Error('expected the note flag inside the shadow root');
     }
-    flag.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+    // `cancelable: true` on purpose: the flag consumes its own `pointerdown` (ruling
+    // `A207`), and a non-cancelable event could never show it. The widget-level pin
+    // (`tests/content-create-card-widget.spec.ts`) owns that assertion; here the flag is
+    // reached through the **shipped wiring**, which must not swallow the flag's own
+    // event before the button sees it.
+    const event = new PointerEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    flag.dispatchEvent(event);
     expect(wiring.isOpen()).toBe(true);
     expect(wiring.cardCount()).toBe(1);
     expect(wiring.flagCount()).toBe(0);
+    expect(event.defaultPrevented).toBe(true);
+    expect(wiring.host.hidden).toBe(false);
+  });
+
+  it('keeps the flag when the press lands on the shadow root outside the button', async () => {
+    // The real negative of the rule above: a node that **is** inside the overlay host and
+    // is **not** the flag. The wiring has to read it as "the reader is still on our
+    // widget" (`A32`), so the flag stands, no card is mounted, and a press inside the
+    // widget cannot dismiss the widget it belongs to.
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    expect(wiring.root).not.toBe(wiring.host);
+    const event = new PointerEvent('pointerdown', { bubbles: true, composed: true });
+    wiring.root.dispatchEvent(event);
+    // The shadow root is not the flag's button, so nothing in this widget consumed it.
+    expect(event.defaultPrevented).toBe(false);
+    expect(wiring.isFlagShown()).toBe(true);
+    expect(wiring.flagCount()).toBe(1);
+    expect(wiring.isOpen()).toBe(false);
+    expect(wiring.cardCount()).toBe(0);
+    expect(wiring.host.hidden).toBe(false);
   });
 });
 
@@ -759,6 +805,112 @@ describe('the flag has the card lifetime (A32, AC3)', () => {
     expect(wiring.isOpen()).toBe(false);
     expect(wiring.cardCount()).toBe(0);
     expect(wiring.host.hidden).toBe(true);
+  });
+
+  /**
+   * The last clause of task `t29-01` AC3: "the flag is never repositioned".
+   *
+   * It is the half the review found unpinned (finding 1), and it is pinned here at the
+   * level the claim is made: the wiring that answers page events. A flag that survives an
+   * event must keep its two coordinates **exactly**, so a page event that changes the
+   * layout under the widget (the page moves, the page scrolls, a `resize`) may not slide it
+   * a pixel. `repositioned` is only ever called by a rollback inside a case, so the three
+   * assertions read the coordinates the three handlers left and not the test's own work.
+   */
+  function overlayOf(wiring: Wiring): OverlayHost {
+    const overlay = ensureOverlayHost();
+    if (overlay === null) {
+      throw new Error('jsdom is the top frame, so the host must exist');
+    }
+    expect(overlay.host).toBe(wiring.host);
+    return overlay;
+  }
+
+  function flagWrapperOf(wiring: Wiring): HTMLElement {
+    const wrapper = overlayOf(wiring).root.querySelector(`.${FLAG_ROOT_CLASS}`);
+    if (!(wrapper instanceof HTMLElement)) {
+      throw new Error('expected the note flag wrapper inside the shadow root');
+    }
+    return wrapper;
+  }
+
+  it('keeps the flag where it stands through a selectionchange', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    const wrapper = flagWrapperOf(wiring);
+    const placed = { left: wrapper.style.left, top: wrapper.style.top };
+    expect(placed.left).not.toBe('');
+    expect(placed.top).not.toBe('');
+
+    fireSelectionChange();
+
+    expect({ left: wrapper.style.left, top: wrapper.style.top }).toEqual(placed);
+    expect(wiring.flagCount()).toBe(1);
+    expect(wiring.isOpen()).toBe(false);
+  });
+
+  it('keeps the flag where it stands through a page scroll, because a scroll closes it', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    const wrapper = flagWrapperOf(wiring);
+    // The flagged widget had coordinates before the scroll, so the pair asserted below is
+    // not read off a wrapper that was never placed at all.
+    expect(wrapper.style.left).not.toBe('');
+    expect(wrapper.style.top).not.toBe('');
+
+    window.dispatchEvent(new Event('scroll'));
+
+    expect(wiring.isFlagShown()).toBe(false);
+    expect(wiring.flagCount()).toBe(0);
+    // The other half of "never repositioned": a scroll does not move the flag, it
+    // removes it. The cleared coordinates are the wrapper's, and the next capture that
+    // places it again writes its own.
+    expect({ left: wrapper.style.left, top: wrapper.style.top }).toEqual({ left: '', top: '' });
+  });
+
+  it('keeps the flag where it stands through a second capture', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    const wrapper = flagWrapperOf(wiring);
+    const placed = { left: wrapper.style.left, top: wrapper.style.top };
+
+    // A second settle over the **same** selection: the capture asks the controllers
+    // whether anything stands, answers "yes", and therefore mounts nothing and places
+    // nothing. A flag that were re-positioned would be the same flag in a new place.
+    fireSelectionChange();
+    await wait(SETTLE_MS + 30);
+
+    expect(wiring.flagCount()).toBe(1);
+    expect({ left: wrapper.style.left, top: wrapper.style.top }).toEqual(placed);
+  });
+
+  it('pins the rolled-back claim: a real reposition is observable', async () => {
+    // The counterfactual of the three cases above: if the coordinates were **not** read
+    // back, a moved flag would pass them. One deliberate write proves the observable is
+    // live, and it is rolled back in the same tick, so no later case inherits it.
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    const wrapper = flagWrapperOf(wiring);
+    const placed = { left: wrapper.style.left, top: wrapper.style.top };
+    try {
+      wrapper.style.left = '7px';
+      expect({ left: wrapper.style.left, top: wrapper.style.top }).not.toEqual(placed);
+      fireSelectionChange();
+      expect({ left: wrapper.style.left, top: wrapper.style.top }).toEqual({
+        left: '7px',
+        top: placed.top,
+      });
+    } finally {
+      wrapper.style.left = placed.left;
+    }
   });
 });
 

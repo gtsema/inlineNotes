@@ -399,10 +399,56 @@ describe('the note flag widget', () => {
     const glyphs = button.querySelectorAll('svg');
     expect(glyphs).toHaveLength(1);
     const glyph = glyphs[0];
-    expect(glyph?.getAttribute('width')).toBe(String(ACTION_ICON_PX));
-    expect(glyph?.getAttribute('height')).toBe(String(ACTION_ICON_PX));
-    expect(glyph?.getAttribute('stroke')).toBe('currentColor');
-    expect(glyph?.getAttribute('aria-hidden')).toBe('true');
+    if (!(glyph instanceof SVGElement)) {
+      throw new Error('expected the inline svg of the flag');
+    }
+    // Every value the host's `all: initial` would otherwise leave unset is stated **on the
+    // element**, and each one is pinned against the shipped constant rather than against a
+    // copy of the number: an attribute dropped, misspelled or renamed is a red here. The
+    // four the spec's `note flag` rule names (`A207`) are `width`, `height`, `fill` and
+    // `stroke`; `viewBox` is pinned beside them because a glyph with no coordinate space
+    // paints nothing whatever its box says.
+    expect(glyph.getAttribute('width')).toBe(String(ACTION_ICON_PX));
+    expect(glyph.getAttribute('height')).toBe(String(ACTION_ICON_PX));
+    expect(glyph.getAttribute('fill')).toBe('none');
+    expect(glyph.getAttribute('stroke')).toBe('currentColor');
+    expect(glyph.getAttribute('viewBox')).toBe('0 0 24 24');
+    expect(glyph.getAttribute('aria-hidden')).toBe('true');
+    expect(glyph.getAttribute('focusable')).toBe('false');
+    // The four named by the rule are present as **attributes**, not only as stylesheet
+    // rules: the same reading the controller suite makes of the mounted flag, here at the
+    // widget so a change to `NoteFlagIcon` cannot hide behind the controller.
+    for (const attribute of ['width', 'height', 'fill', 'stroke'] as const) {
+      expect(glyph.getAttribute(attribute), attribute).not.toBeNull();
+    }
+    // The element carries no `style` attribute: its size and paint are attributes plus
+    // the namespaced rules of `CARD_CSS`, and a third place to write them would be the
+    // shape this pin exists to forbid.
+    expect(glyph.getAttribute('style')).toBeNull();
+    expect(button.getAttribute('style')).toBeNull();
+  });
+
+  it('consumes its own pointerdown, so the page cannot read the press as a press on its text', () => {
+    const onPress = vi.fn<() => void>();
+    const container = mountFlag(onPress);
+    const button = container.querySelector('button');
+    if (button === null) {
+      throw new Error('expected the flag button');
+    }
+
+    const event = new PointerEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    const notCancelled = button.dispatchEvent(event);
+
+    // Ruling `A207`, the sentence the spec gained in `t29-01`: the flag's `pointerdown`
+    // **is** consumed. This is the flag's one exception to the overlay's "never cancels a
+    // key" posture (`A193`), and it cancels a press rather than a keystroke.
+    expect(event.defaultPrevented).toBe(true);
+    expect(notCancelled).toBe(false);
+    expect(onPress).toHaveBeenCalledTimes(1);
   });
 
   it('holds no draft: no textarea, no counter, no refusal line, no action row', () => {
