@@ -41,7 +41,9 @@ caret still reaches the textarea only by typing (`A111`/`A112` unchanged).
 
 ## Delegation counter
 
-Expected delegations: 2 (one engineer + one review). Attempt count: 1 (first attempt).
+Engineer attempts: 3 (attempt 1 `0dc0eb4`; attempt 2 `915a715`; attempt 3 `6d7557a`,
+user-authorized beyond the ≤2 budget because findings 9/10 were test-quality only).
+Reviews: 3. Budget respected with the user's explicit sanction.
 
 ## Verdicts
 
@@ -49,7 +51,64 @@ Expected delegations: 2 (one engineer + one review). Attempt count: 1 (first att
   17 files, `node scripts/check-agent-config.mjs` 0 errors. Commit `0dc0eb4`.
 - review: **changes requested** (run `c680f466`) — 3 blocking findings, 5 non-blocking.
   Report: `docs/state/t29-01-review.md`. Verdict decided by findings 1–3, not by a gate.
-- engineer attempt 2: pending (re-brief with blocking findings 1–3 + chosen polish 4, 5, 6, 7).
+- engineer attempt 2: done — commit `915a715` (+ report commit `d94b99f`). Gates green:
+  `npm test` 70 files / **1486** tests (+16), `npm run build` 17 files,
+  `node scripts/check-agent-config.mjs` 0 errors. Findings 1–3 fixed, polish 4–7 fixed,
+  finding 1 tail stated-not-coded. Report: `docs/state/t29-01-engineer.md`.
+- review attempt 2: **changes requested** (run `96344b97`) — findings 2, 3(partial), 4, 5,
+  6, 7 closed; **2 new blocking findings 9, 10** (both about pin red-ability, not
+  functional defects) + wording 11∸13. Report: `docs/state/t29-01-review-attempt2.md`.
+- engineer attempt 3: done — commit `6d7557a`. Gates green: `npm test` 70 files / **1488**
+  tests, `npm run build` 17 files, `node scripts/check-agent-config.mjs` 0 errors.
+  Findings 9, 10 fixed (finding 10's acceptance probe now RED, was green at attempt 2);
+  11–13 fixed. Report: `docs/state/t29-01-engineer.md`.
+- review attempt 3: **accepted** (run `ae030e9d`) — 0 blocking findings, all 7 AC pass.
+  Report: `docs/state/t29-01-review-attempt3.md`. Non-blocking 15–18 are documentation/follow-up.
+
+## Task closed
+
+Final commit: `6d7557a`. Gates: `npm test` 1488/1488, `npm run build` 17 files,
+`node scripts/check-agent-config.mjs` 0 errors. Accepted by `code-reviewer`.
+
+## Follow-up debt (non-blocking, recorded)
+
+- 15: `content-overlay-ui.md:92` — reword the "empty body turns the spec red" sentence to
+  name the harness reason (reader refuses / verbatim-text floor), not only execution.
+- 17: `create-card-controller.tsx:338` — one sentence on why the null-flag clause is kept
+  while `openCard`'s redundant half was dropped.
+- 18: a second comment-stripping reader now exists in `tests/content-make-note-command.spec.ts`;
+  extract to `tests/support/shipped-function-lift.ts` before a third copy.
+- Pre-existing: `tests/popup-window-look.spec.ts:870` unused `editorPaths` (`tsc` only, not a gate).
+
+## Status: AUTHORIZED attempt 3 (user said «да»)
+
+Third pass authorized by the user despite the ≤2-attempt budget, because findings 9 and 10
+are test-quality only: the functional code is correct (the review confirms it under both
+options for finding 9), and finding 10 is a measured **silent-failure** gap in the shortcut
+path the user asked for. Scope is bounded: tests + one extraction; no functional change.
+
+PM decisions for attempt 3:
+- **Finding 9:** option (b) — drop the redundant `|| session !== null` clause from
+  `openCard` and rewrite the case to say what it pins (the sequence, whose outcome
+  `hideFlag` already forces), recording the two-clause counterfactual that actually reddens.
+  Also rewrite the `showFlag` docblock (`create-card-controller.tsx:307-313`, finding 11).
+- **Finding 10:** export `pageMessageListener(controller)` (or an equivalently named
+  factory) from `src/content/main.ts`; `boot()` calls it inside the existing `try`; drive it
+  in `tests/content-make-note-command.spec.ts` with a recording controller stub and the
+  worker's own `makeNoteMessage()`. Acceptance: replacing the shipped listener body with
+  `void message; void controller;` must turn the spec **red** — that probe is the deliverable.
+  Prefer no `new Function`: build the listener from the exported function.
+- **Wording 12, 13:** fix (`A193` → `A112` citation in the spec; the "reused vs copied"
+  comment in the spec file).
+
+Original blocking note (for the record):
+
+## Known pre-existing debt (not this task)
+
+- `npx tsc -p tsconfig.spec.json --noEmit` is red on the baseline:
+  `tests/popup-window-look.spec.ts:870` declares `editorPaths` unused. Confirmed present on
+  `0dc0eb4` and untouched here. `npm run typecheck` is not one of the three gates, so it
+  never blocked. A one-task cleanup is owed and out of this scope.
 
 ## PM decisions on the blocking findings (attempt 2 brief)
 

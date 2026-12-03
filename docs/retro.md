@@ -467,3 +467,17 @@ illegal memory access`) with the work already committed.
 - **A negative pin must name a form, not a word.** The engineer's first assertion banned
   the token `pageKey` from `text.ts`, which the shipped function legitimately uses as a
   parameter name; the shipped pin asserts the stronger property instead.
+
+## Stage 29 — the flag, and a pin that could not fail
+
+- **A pin that cannot redden is worse than no pin.** Two attempts shipped assertions that
+  passed under the very mutation they claimed to catch (an `isFlagShown()` negative, an
+  `openCard` guard clause already answered by `hideFlag`). The reviewer's probes, not the
+  green suite, found it: the fix is to run the counterfactual before calling a pin done.
+- **A text `toContain` is not a connection.** The `Alt+N` path was green while the listener
+  body could be emptied — the one place that turns the worker's message into an open card.
+  Extracting the listener factory (`pageMessageListener`) made the seam executable, and the
+  empty-body probe now reddens.
+- **A blocked budget is a decision, not a stall.** The ≤2-attempt rule fired after the second
+  pass; the PM reported the two test-only findings and asked the user, who authorized one
+  bounded third pass. The rule worked as intended: it forced the stop and the question.

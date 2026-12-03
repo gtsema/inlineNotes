@@ -335,6 +335,11 @@ export function createCreateCardController(
 
   /** Removes the standing flag, without hiding the host (the card's `close` does that). */
   function hideFlag(): void {
+    // The null-flag clause is kept while `openCard`'s redundant `|| session !== null` was
+    // dropped (finding 9 of the attempt-3 review): `hideFlag` runs both as a close path and
+    // as the first line of `showFlag`, so it is a genuine boundary check on a function two
+    // callers reach, not a branch that can never decide — unlike `openCard`'s second clause,
+    // which `hideFlag`'s own clearing of `flag` already answered.
     if (flag === null) {
       return;
     }
