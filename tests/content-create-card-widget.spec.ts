@@ -29,12 +29,15 @@ import { createElement, render } from 'preact';
 import { CreateCard } from '../src/content/overlay/create-card';
 import type { CreateCardProps } from '../src/content/overlay/create-card';
 import {
+  ACTION_ICON_PX,
   CARD_ACTIONS_CLASS,
   CARD_COUNTER_CLASS,
   CARD_INPUT_CLASS,
   CARD_REFUSAL_CLASS,
   CARD_WARNING_CLASS,
 } from '../src/content/overlay/card-style';
+import { NoteFlag } from '../src/content/overlay/note-flag';
+import { recordFocusCalls } from './support/focus-calls';
 import { CONTENT_STRINGS, REFUSAL_TEXT } from '../src/content/text';
 import { MAX_COMMENT_CODE_POINTS, codePointLength } from '../src/core/entry-rules';
 import type { CreateNoteResult } from '../src/content/create/create-note';
@@ -361,5 +364,85 @@ describe('the keyboard affordances of the card', () => {
     await settled();
     expect(onSubmit).not.toHaveBeenCalled();
     expect(container.querySelector(`.${CARD_ACTIONS_CLASS}`)).not.toBeNull();
+  });
+});
+
+/**
+ * The `note flag` widget itself (ruling `A207`, task `t29-01` AC1, AC2).
+ *
+ * The widget is rendered into a plain container here, exactly like the card: what it is
+ * made of, what a press on it does and what it deliberately does **not** contain. Where it
+ * sits and when it disappears belong to the controller tests.
+ */
+describe('the note flag widget', () => {
+  function mountFlag(onPress: () => void): HTMLElement {
+    const container = document.createElement('div');
+    document.body.append(container);
+    render(createElement(NoteFlag, { onPress }), container);
+    return container;
+  }
+
+  it('is a button of the icon-only shape carrying the one Russian string', () => {
+    const container = mountFlag(vi.fn<() => void>());
+    const button = container.querySelector('button');
+    if (button === null) {
+      throw new Error('expected the flag button');
+    }
+    expect(button.tagName).toBe('BUTTON');
+    expect(button.getAttribute('type')).toBe('button');
+    expect(button.getAttribute('title')).toBe('Сделать заметку');
+    expect(button.getAttribute('aria-label')).toBe('Сделать заметку');
+    expect(CONTENT_STRINGS.noteFlag).toBe('Сделать заметку');
+    // No text node: the string reaches the reader as the hint and the accessible name.
+    expect(button.textContent).toBe('');
+    // One inline svg, sized and painted by attributes as well as by the stylesheet.
+    const glyphs = button.querySelectorAll('svg');
+    expect(glyphs).toHaveLength(1);
+    const glyph = glyphs[0];
+    expect(glyph?.getAttribute('width')).toBe(String(ACTION_ICON_PX));
+    expect(glyph?.getAttribute('height')).toBe(String(ACTION_ICON_PX));
+    expect(glyph?.getAttribute('stroke')).toBe('currentColor');
+    expect(glyph?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('holds no draft: no textarea, no counter, no refusal line, no action row', () => {
+    const container = mountFlag(vi.fn<() => void>());
+    expect(container.querySelectorAll('textarea')).toHaveLength(0);
+    expect(container.querySelector(`.${CARD_COUNTER_CLASS}`)).toBeNull();
+    expect(container.querySelector(`.${CARD_REFUSAL_CLASS}`)).toBeNull();
+    expect(container.querySelector(`.${CARD_ACTIONS_CLASS}`)).toBeNull();
+    // The one control is the flag itself.
+    expect(container.querySelectorAll('button')).toHaveLength(1);
+  });
+
+  it('answers a pointerdown with the press, and does so once per event', () => {
+    const onPress = vi.fn<() => void>();
+    const container = mountFlag(onPress);
+    const button = container.querySelector('button');
+    if (button === null) {
+      throw new Error('expected the flag button');
+    }
+
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+
+    // A `click` alone opens nothing: the press is the gesture the page wiring reads, and
+    // a second door would be a second answer to one rule.
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes no focus of its own when it renders', () => {
+    const control = document.createElement('button');
+    document.body.append(control);
+    control.focus();
+    const recorder = recordFocusCalls();
+    try {
+      mountFlag(vi.fn<() => void>());
+      expect(recorder.calls()).toEqual([]);
+      expect(document.activeElement).toBe(control);
+    } finally {
+      recorder.restore();
+    }
   });
 });

@@ -21,6 +21,12 @@
  * It still boots behind the frame decision, because a note is painted once per
  * document, in the top frame only.
  *
+ * The create-card controller owns **two** widgets since ruling `A207` (`t29-01`): the
+ * `note flag` a settled selection raises, and the `selection card` a press on that flag
+ * (or the `make-note shortcut` of `A208`) opens over it. The shortcut's worker half lives
+ * in `src/background/service-worker.ts`; this file only installs the page's listener for
+ * the message it sends, beside the popup's own channel.
+ *
  * The three widget controllers are wired to each other by two hooks and nothing else,
  * and each hook is the spec's coexistence rule rather than a private arrangement:
  * `onEntryClick` is Flow 4 (the click on a `tooltip` asks the editor of that entry to
@@ -61,6 +67,7 @@ import {
   setForeignAuthorHidden,
 } from '../core/foreign-hidden-store';
 import { PAGE_NOTES_UPDATED_MESSAGE } from '../core/page-notes-query';
+import { isMakeNoteMessage } from '../core/make-note-command';
 
 function boot(): void {
   const overlay = ensureOverlayHost();
@@ -315,6 +322,30 @@ function boot(): void {
     // Named, not driven by a throw: `chrome.runtime` is present in every injected frame
     // of an MV3 extension, and this is what keeps a document without it silent rather
     // than broken.
+  }
+
+  // The `make-note shortcut` (ruling `A208`, task `t29-01`): the worker hears
+  // `chrome.commands.onCommand` and asks **this** document to do what a press on the
+  // `note flag` does. The key itself never reaches the page — no page-level `keydown`
+  // compares `Alt+N` anywhere — so the reader's rebinding in
+  // `chrome://extensions/shortcuts` works without a shipped change.
+  //
+  // The controller answers for the rule, not this wiring: no flag standing is a no-op, and
+  // the open card makes no focus call (`A111`). The message is sent **back** the other way
+  // from the popup's question above, so this listener answers nothing (`undefined`) — a
+  // sender that needs an answer has no business here, and the `A167` channel keeps the one
+  // answer shape of this document. The same `try` guards the subscription, for the same
+  // reason: a frame with no runtime API stays silent.
+  try {
+    chrome.runtime.onMessage.addListener((message: unknown) => {
+      if (isMakeNoteMessage(message)) {
+        controller.openCard();
+      }
+      return undefined;
+    });
+  } catch {
+    // No runtime API in this frame: no command can reach this page, and nothing else
+    // changes.
   }
 
   // Task `t4-03` AC1 and AC2/AC3: the page keeps telling the truth about itself after

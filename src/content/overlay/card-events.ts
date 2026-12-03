@@ -9,16 +9,16 @@
  * with the editor (`A42` in `docs/state/t3-03-content-editor.md` for the editor half).
  *
  * Four inputs, four different answers:
- * - **scroll** — close at once. The card is a fixed box (ruling `A30`), so a
+ * - **scroll** — close at once. The widget is a fixed box (ruling `A30`), so a
  *   scrolled page has already moved the text out from under it;
  * - **selectionchange** — the only event the *document* fires for a page selection.
- *   While a card is open, a selection that moved to other boundary points closes it
- *   (`A32`). A new card is then opened for the settled selection, which is Flow 1
+ *   While a widget stands, a selection that moved to other boundary points closes it
+ *   (`A32`). A new flag is then raised for the settled selection, which is Flow 1
  *   happening again rather than a reposition. A selection inside a widget answers
  *   nothing at all: the card's own textarea holds a selection while the user types,
  *   and the event target of that is the shadow root, never the document;
  * - **pointerdown outside the host** — close. A click elsewhere is the user leaving
- *   the card, and it usually begins a new selection anyway;
+ *   the widget, and it usually begins a new selection anyway;
  * - **keydown of one printable character** — the card's keyboard door (ruling `A112`,
  *   task `t6-02`, opened by Run 3 item 2 of `docs/state/browser-verification-run.md`,
  *   which measured in Chrome that `Tab` does not reach an open card). The controller is
@@ -27,6 +27,15 @@
  *   character lands in the field because the focus move happened during `keydown`. This
  *   module owns the decision "which keystroke is a door" and nothing else: the caret
  *   move and the way back are owned by `focus-handoff.ts`, the overlay's one focus owner.
+ *
+ * **The flag phase** (ruling `A207`, task `t29-01`) changed what a settled selection
+ * produces, not how the events are read: the same four inputs close the `note flag` the
+ * same way, through the same `close()`, and a settled selection raises a flag instead of
+ * a card. It changed one predicate, and the reason is that a keyboard user has to be able
+ * to reach the flag at all: while **only a flag** stands, a printable keystroke opens the
+ * card over it and takes the caret in the same keystroke — the ordinary `A112` door, one
+ * step earlier, because the door used to need a card that already stood and a flag raises
+ * no card. The binding for that reading is written beside `isTypingEntryKey`.
  *
  * `selectionchange` is coalesced by one timer: the page fires it per word boundary
  * while the user drags, and each attempt reads the settings through core. Without
@@ -127,17 +136,51 @@ export function attachCreateCardEvents(
   };
 
   /**
-   * `A112`: typing is the way into an open card. Guarded three ways, and each guard is
-   * an acceptance criterion of `t6-02`: no card open, so nothing to enter (AC4); a
-   * keystroke that is not a door, so the page keeps `Space`, `Tab`, `Enter`, `Escape`,
-   * the arrows and every modified combination (AC3); the caret already standing inside
-   * the overlay host, so the page's keys are not touched a second time and the field the
-   * reader is typing into keeps the key (AC4). The handler **never calls
-   * `preventDefault()`** (AC2): host-page respect wins over exclusivity, and a page that
-   * owns a single-letter shortcut may fire as well.
+   * `Esc` (`A32`, and ruling `A207` for the flag half): it closes whichever widget stands
+   * and writes nothing. Since ruling `A114` it is the only way out of a card that is not a
+   * press outside the host, and the flag added no control of its own to close it, so the
+   * same key closes the flag.
+   *
+   * The key is **not** cancelled: the page keeps its `Esc` exactly as it keeps every other
+   * key (ruling `A193` leaves the page's own shortcuts alone), and this handler only
+   * translates the event into the close the spec asks for.
+   */
+  const onEscape = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape') {
+      return;
+    }
+    if (!controller.isOpen() && !controller.isFlagShown()) {
+      return;
+    }
+    cancelPending();
+    controller.close();
+  };
+
+  /**
+   * `A112`: typing is the way into a card. Guarded three ways, and each guard is an
+   * acceptance criterion of `t6-02`: nothing standing, so nothing to enter (AC4); a
+   * keystroke that is not a door, so the page keeps `Space`, `Tab`, `Enter`, the arrows
+   * and every modified combination (AC3); the caret already standing inside the overlay
+   * host, so the page's keys are not touched a second time and the field the reader is
+   * typing into keeps the key (AC4). The handler **never calls `preventDefault()`** (AC2):
+   * host-page respect wins over exclusivity, and a page that owns a single-letter shortcut
+   * may fire as well.
+   *
+   * **The flag half** (ruling `A207`, task `t29-01`): while only a flag stands, the same
+   * printable keystroke opens the card over it and then enters the field, so the reader
+   * ends up with the caret in the note exactly as they do today with a card that stood.
+   * The order matters and is the whole of the construction: `openCard()` mounts the field
+   * first, `takeCaretForTyping()` then focuses it, and both happen inside one `keydown`,
+   * which is why the typed character still lands in the field in a real browser. The
+   * reading is stated in the spec as Flow 1's opening sentence plus the `A112` rules, and
+   * it is the reason a keyboard user does not need the `make-note shortcut` (`A208`) —
+   * the shortcut replaces the **mouse press**, the typing door was never a press.
+   *
+   * A card that is already open is untouched by this half: the flag is gone, and the
+   * existing guards answer exactly as they answered before this task.
    */
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (!controller.isOpen()) {
+    if (!controller.isOpen() && !controller.isFlagShown()) {
       return;
     }
     if (!isTypingEntryKey(event)) {
@@ -146,6 +189,9 @@ export function attachCreateCardEvents(
     const active = doc.activeElement;
     if (active !== null && isInsideOverlayHost(active, host)) {
       return;
+    }
+    if (!controller.isOpen()) {
+      controller.openCard();
     }
     controller.takeCaretForTyping();
   };
@@ -157,6 +203,10 @@ export function attachCreateCardEvents(
   // `preventDefault()` and never stops propagation, so a page that consumes the keystroke
   // keeps it whatever the order of the listeners is. Nothing here intercepts `Tab`.
   doc.addEventListener('keydown', onKeyDown);
+  // `Esc` is read by its own handler, after the door above and only while a widget stands:
+  // a key that is not a door must still be able to close one, and `Escape` is longer than
+  // one character, so the door ignores it.
+  doc.addEventListener('keydown', onEscape);
 
   return (): void => {
     cancelPending();
@@ -164,5 +214,6 @@ export function attachCreateCardEvents(
     win.removeEventListener('scroll', onScroll, true);
     doc.removeEventListener('pointerdown', onPointerDown, true);
     doc.removeEventListener('keydown', onKeyDown);
+    doc.removeEventListener('keydown', onEscape);
   };
 }

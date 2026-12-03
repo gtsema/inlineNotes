@@ -85,6 +85,18 @@ export const CONTENT_STRINGS = {
    * nothing on the article (`A164` keeps the article silent).
    */
   deleteServerFailed: 'Заметка удалена здесь, но на сервере осталась',
+  /**
+   * The `note flag` of ruling `A207` (task `t29-01`): the hint, `aria-label` and `title`
+   * of the small control a settled selection shows **instead of** the card.
+   *
+   * The string is one string and not three: the button holds an inline `<svg>` and no
+   * text node (the `A114` shape), so its visible hint and its accessible name are the
+   * same words, and a reader who sees the tooltip and a screen reader that announces the
+   * button read the same request. The flag itself opens nothing — the press is what opens
+   * the `selection card` — so the wording names the note the press will start, not a
+   * `Сохранить` the flag does not hold.
+   */
+  noteFlag: 'Сделать заметку',
 } as const;
 
 /**

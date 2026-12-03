@@ -58,6 +58,7 @@ import { buildTextStream } from '../src/content/anchor/text-stream';
 import type { Box, RangeForFragment } from '../src/content/capture/fragment-rect';
 import { OVERLAY_HOST_ID, ensureOverlayHost } from '../src/content/overlay/host';
 import { createCreateCardController } from '../src/content/overlay/create-card-controller';
+import { FLAG_BUTTON_CLASS } from '../src/content/overlay/card-style';
 import { paintStyleOwnerOf } from '../src/content/paint/paint-style';
 import { createPagePainter } from '../src/content/paint/page-painter';
 import type { PagePainter } from '../src/content/paint/page-painter';
@@ -506,6 +507,15 @@ describe('a browser without the Highlight API (A38)', () => {
   });
 });
 
+/** The press on the `note flag` (ruling `A207`): the only way into a create card. */
+function pressFlag(overlay: { readonly root: ShadowRoot }): void {
+  const flag = overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`);
+  if (flag === null) {
+    throw new Error('expected the note flag inside the shadow root');
+  }
+  flag.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+}
+
 describe('the card and the paint do not own each other (A68)', () => {
   it('keeps every highlight when the create card opens and closes', async () => {
     seedPage(port, [recordFor('a1b2c3d4e5f6', 'quick brown')]);
@@ -541,7 +551,11 @@ describe('the card and the paint do not own each other (A68)', () => {
       rangeFor: seam([BOX_A]).rangeFor,
     });
 
+    // `A207`: the capture raises the flag, which already shows the overlay host; the press
+    // on it is what mounts the card. Both moments must leave the paint untouched.
     await controller.capture();
+    expect(controller.isFlagShown()).toBe(true);
+    pressFlag(overlay);
     expect(controller.isOpen()).toBe(true);
     controller.close();
     expect(controller.isOpen()).toBe(false);

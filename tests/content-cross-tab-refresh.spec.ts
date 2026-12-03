@@ -55,7 +55,7 @@ import { codePointOffsetAt } from '../src/core/text-normalize';
 import { buildTextStream } from '../src/content/anchor/text-stream';
 import type { RangeForFragment } from '../src/content/capture/fragment-rect';
 import { entryContainingSelection } from '../src/content/overlay/contained-own-selection';
-import { CARD_CLASS } from '../src/content/overlay/card-style';
+import { CARD_CLASS, FLAG_BUTTON_CLASS } from '../src/content/overlay/card-style';
 import { createCreateCardController } from '../src/content/overlay/create-card-controller';
 import { createEditorController } from '../src/content/overlay/editor-controller';
 import { ensureOverlayHost, OVERLAY_HOST_ID } from '../src/content/overlay/host';
@@ -186,6 +186,15 @@ function freshHost(): OverlayHost {
     throw the('fixture is not the top frame');
   }
   return created;
+}
+
+/** The press on the `note flag` (ruling `A207`): the only way into a create card. */
+function pressFlag(overlay: OverlayHost): void {
+  const flag = overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`);
+  if (flag === null) {
+    throw the('fixture expected the note flag inside the shadow root');
+  }
+  flag.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
 }
 
 interface Wiring {
@@ -574,6 +583,9 @@ describe('AC3 — a settings name written in options reaches a loaded page', () 
     expect(clickTooltipOf('b2c3d4e5f6a1')).toBe(false);
     expect(editor.isOpen()).toBe(false);
     await card.capture();
+    // `A207`: the capture raises the flag, the press on it mounts the card.
+    expect(card.isFlagShown()).toBe(true);
+    pressFlag(overlay);
     expect(card.isOpen()).toBe(true);
     card.close();
 
@@ -622,6 +634,10 @@ describe('AC3 — a settings name written in options reaches a loaded page', () 
       throw the(`fixture settings write refused with ${saved.code}`);
     }
     await card.capture();
+    // Ruling `A207`: the settled selection raises the flag, and the press on it is what
+    // opens the card the missing name refused a moment ago.
+    expect(card.isFlagShown()).toBe(true);
+    pressFlag(overlay);
     expect(card.isOpen()).toBe(true);
     expect(overlay.root.querySelectorAll(`.${CARD_CLASS}`)).toHaveLength(1);
   });

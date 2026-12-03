@@ -40,6 +40,7 @@ import {
   CARD_CLASS,
   CARD_INPUT_CLASS,
   CARD_REFUSAL_CLASS,
+  FLAG_BUTTON_CLASS,
 } from '../src/content/overlay/card-style';
 import {
   createCreateCardController,
@@ -194,6 +195,19 @@ function refusalLineOf(overlay: OverlayHost): string | null {
   return line === null ? null : (line.textContent ?? '');
 }
 
+/**
+ * Presses the `note flag` a settled selection raises (ruling `A207`, task `t29-01`): the
+ * card mounts on that press and not on the capture, so every case here — which is about
+ * the save path — starts by doing what a reader does.
+ */
+function pressFlag(overlay: OverlayHost): void {
+  const flag = overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`);
+  if (flag === null) {
+    throw new Error('expected the note flag inside the shadow root');
+  }
+  flag.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+}
+
 async function typeDraft(overlay: OverlayHost, comment: string): Promise<void> {
   const field = inputOf(overlay);
   field.value = comment;
@@ -249,6 +263,9 @@ async function openCardWithADoomedSelection(): Promise<Fixture> {
   const fixture = mount(captured);
   await seedAuthor(fixture.port);
   await fixture.controller.capture();
+  // `A207`: the capture raises the flag; the press on it mounts the card.
+  expect(fixture.controller.isFlagShown()).toBe(true);
+  pressFlag(fixture.overlay);
   if (!fixture.controller.isOpen()) {
     throw new Error('fixture card must be open before the page mutates');
   }

@@ -49,6 +49,12 @@ interface ManifestShape {
   options_page?: string;
   content_scripts?: { matches?: string[]; js?: string[]; css?: string[] }[];
   /**
+   * Ruling `A208` (task `t29-01`): the `make-note` shortcut. It is not a permission and
+   * not a script registration — it is the one block the browser reads to bind a key to an
+   * extension — so it is declared here to be pinned field by field.
+   */
+  commands?: Record<string, { suggested_key?: { default?: string; mac?: string }; description?: string }>;
+  /**
    * The reference check resolves these. `t9-02b` AC4 pinned that this manifest named none;
    * ruling `t9-02b` R3 is replaced by `t11-01` AC6, which pins that both are declared and
    * resolve to one shipped file.
@@ -194,6 +200,10 @@ describe('manifest contract', () => {
       'action',
       // `t23-01`: the background broker the page's sync calls go through (`A200`).
       'background',
+      // `t29-01`: the `make-note` shortcut (`A208`). A `commands` block grants no
+      // permission and loads no code, but it is a manifest surface like any other, so it
+      // is on the literal key set instead of joining it by accident.
+      'commands',
       'content_scripts',
       'description',
       'host_permissions',
@@ -216,6 +226,49 @@ describe('manifest contract', () => {
     const syncSpec = readFileSync(join(projectRoot, 'docs', 'specs', 'sync-integration.md'), 'utf8');
     expect(syncSpec).toContain('`host_permissions`');
     expect(syncSpec).toContain('`https://*/*`');
+  });
+
+  it('declares the `make-note` command with its two suggested keys (ruling A208, t29-01 AC5)', () => {
+    const manifest = readManifest();
+    // The block is pinned field by field, because every field is a decision the reader
+    // made or a ruling recorded: the command name (what `chrome.commands.onCommand`
+    // reports and what the worker compares), the Windows/Linux key, the macOS key, and the
+    // Russian description Chrome prints in `chrome://extensions/shortcuts`.
+    expect(manifest.commands).toEqual({
+      'make-note': {
+        suggested_key: { default: 'Alt+N', mac: 'MacCtrl+N' },
+        description: 'Сделать заметку',
+      },
+    });
+
+    // `Ctrl+N` is browser-reserved ("new window") and a page cannot cancel it, so it must
+    // not come back as a suggestion on any platform (`Assumption:` of `A208`). The macOS
+    // suggestion is `MacCtrl+N` on purpose — `MacCtrl` is Chrome's own macOS modifier name,
+    // not the Windows `Ctrl` — so the absence is pinned against the exact reserved key.
+    const keys = JSON.stringify(manifest.commands ?? {});
+    expect(keys).not.toContain('"Ctrl+N"');
+    expect(keys).not.toContain('"Ctrl+');
+    expect(keys).toContain('"MacCtrl+N"');
+
+    // One command and one name: the spec names the entry `make-note` and the shipped core
+    // module declares the same constant, so the key the worker listens for and the key the
+    // manifest declares cannot drift apart.
+    const commandModule = readFileSync(
+      join(projectRoot, 'src', 'core', 'make-note-command.ts'),
+      'utf8',
+    );
+    expect(commandModule).toContain("export const MAKE_NOTE_COMMAND = 'make-note';");
+    expect(Object.keys(manifest.commands ?? {})).toEqual(['make-note']);
+
+    // Both halves of the shortcut's contract are stated in the spec, and the manifest
+    // fields are pinned there in the same commit.
+    const overlaySpec = readFileSync(
+      join(projectRoot, 'docs', 'specs', 'content-overlay-ui.md'),
+      'utf8',
+    );
+    expect(overlaySpec).toContain('`commands`');
+    expect(overlaySpec).toContain('`Alt+N`');
+    expect(overlaySpec).toContain('`MacCtrl+N`');
   });
 });
 

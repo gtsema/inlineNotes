@@ -55,6 +55,12 @@ export const WIDGET_ROOT_CLASS = 'inlinenotes-widget-root';
 export const CARD_ROOT_CLASS = 'inlinenotes-card-root';
 /** Class of the positioned wrapper the editor of an existing entry is rendered into. */
 export const EDITOR_ROOT_CLASS = 'inlinenotes-editor-root';
+/**
+ * Class of the positioned wrapper the `note flag` is rendered into (ruling `A207`, task
+ * `t29-01`). One wrapper of its own, beside the card's and the editor's, so a controller
+ * can find the flag by class and a test can count one widget at a time.
+ */
+export const FLAG_ROOT_CLASS = 'inlinenotes-flag-root';
 export const CARD_CLASS = 'card';
 export const CARD_INPUT_CLASS = 'comment';
 export const CARD_COUNTER_CLASS = 'counter';
@@ -79,6 +85,13 @@ export const CARD_WARNING_CLASS = 'is-warning';
  * border every other button of the row wears (`A150`).
  */
 export const CARD_DELETE_CLASS = 'is-delete';
+
+/**
+ * The class of the `note flag`'s `<button>` (ruling `A207`, task `t29-01`). It is drawn
+ * exactly as the `icon-only button` of the `action row` is (`A114`): a declared hit box,
+ * a declared glyph box, an inline `<svg>` child and no text node.
+ */
+export const FLAG_BUTTON_CLASS = 'note-flag';
 
 /**
  * The hit box of one icon-only action button, in CSS pixels (ruling `A114`, task
@@ -202,6 +215,43 @@ export const CARD_CSS: string = [
   `.${WIDGET_ROOT_CLASS} .${CARD_REFUSAL_CLASS} {`,
   '  margin: 8px 0 0;',
   '  color: #b3261e;',
+  '}',
+  // The `note flag` (ruling `A207`, task `t29-01`). One `<button>` holding one inline
+  // `<svg>` and no text node, so its box is declared here for the same reason the
+  // `action row` of `A114` declares its own: `all: initial` on the host leaves a control
+  // with no label nothing to size it. The hit box is the `A114` hit box, the glyph the
+  // `A114` glyph, and the paint is the `A125` surface pair the buttons of the row use —
+  // no color of this rule is invented (`A150`).
+  `.${WIDGET_ROOT_CLASS} .${FLAG_BUTTON_CLASS} {`,
+  '  font-family: inherit;',
+  '  font-size: inherit;',
+  '  line-height: inherit;',
+  '  color: #1b2a33;',
+  '  background: #eef4f7;',
+  '  border: 1px solid #a6cbdc;',
+  '  border-radius: 6px;',
+  '  padding: 0;',
+  '  margin: 0;',
+  '  cursor: pointer;',
+  '  display: inline-flex;',
+  '  align-items: center;',
+  '  justify-content: center;',
+  '  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);',
+  '  pointer-events: auto;',
+  `  width: ${String(ACTION_HIT_BOX_PX)}px;`,
+  `  height: ${String(ACTION_HIT_BOX_PX)}px;`,
+  `  min-width: ${String(ACTION_HIT_BOX_PX)}px;`,
+  `  min-height: ${String(ACTION_HIT_BOX_PX)}px;`,
+  '}',
+  `.${WIDGET_ROOT_CLASS} .${FLAG_BUTTON_CLASS} .${CARD_ICON_CLASS} {`,
+  '  display: block;',
+  `  width: ${String(ACTION_ICON_PX)}px;`,
+  `  height: ${String(ACTION_ICON_PX)}px;`,
+  '  fill: none;',
+  '  stroke: currentColor;',
+  '  stroke-width: 2;',
+  '  stroke-linecap: round;',
+  '  stroke-linejoin: round;',
   '}',
 ].join('\n');
 

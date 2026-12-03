@@ -19,6 +19,15 @@
     "page": "options/index.html",
     "open_in_tab": false
   },
+  "commands": {
+    "make-note": {
+      "suggested_key": {
+        "default": "Alt+N",
+        "mac": "MacCtrl+N"
+      },
+      "description": "Сделать заметку"
+    }
+  },
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],

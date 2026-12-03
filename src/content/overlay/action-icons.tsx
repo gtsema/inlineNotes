@@ -66,3 +66,24 @@ export function DeleteActionIcon() {
     </svg>
   );
 }
+
+/**
+ * The glyph of the `note flag` (ruling `A207`, task `t29-01`): a note page with a pen
+ * across it, drawn in the same `24 × 24` space, at the same `ACTION_ICON_PX` size and
+ * with the same paint as the two action glyphs above — the flag is an `icon-only button`
+ * of the `A114` shape, so it inherits that shape's reasons instead of repeating them.
+ *
+ * It is a third glyph and not a reuse: the check mark means "store this", the trash can
+ * means "remove this", and the flag means "start a note here", which is the one action
+ * that opens a widget rather than writing.
+ */
+export function NoteFlagIcon() {
+  return (
+    <svg {...GLYPH_ATTRIBUTES}>
+      <path d="M5.5 4.5 L18.5 4.5 L18.5 19.5 L5.5 19.5 Z" />
+      <path d="M8.5 9 L15.5 9" />
+      <path d="M8.5 12.5 L13 12.5" />
+      <path d="M14 20.5 L20.5 14 L18.5 12 L12 18.5 L12 20.5 Z" />
+    </svg>
+  );
+}

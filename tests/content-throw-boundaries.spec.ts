@@ -110,7 +110,7 @@ describe('every shipped catch under src/content is in the enumeration (t3-05 AC3
     }
   });
 
-  it('is exactly the pinned set of twenty-two sites, so a new catch breaks the build', () => {
+  it('is exactly the pinned set of twenty-three sites, so a new catch breaks the build', () => {
     // Stage 17 (`t17-01`) adds the fifteenth: `sync/foreign-notes.ts` answers a
     // transport that throws as the same code a rejected transport produces, which is
     // what makes `A164` ("a failed load never blocks the page") unconditional.
@@ -132,7 +132,11 @@ describe('every shipped catch under src/content is in the enumeration (t3-05 AC3
       // `t18-01` (`A184`) adds the third: the persisted author flag is written inside one
       // guard, because the in-memory switch already answered the popup and the shadow
       // write is best effort (`A164` posture).
-      'main.ts': 3,
+      // `t29-01` (`A208`) adds the fourth, and it is the second **subscription** of the
+      // document rather than a second write: the `make-note` command listener is installed
+      // inside the same guard as the popup's question listener, so a frame without
+      // `chrome.runtime` stays silent about a command it could never hear.
+      'main.ts': 4,
       'editor/edit-entry.ts': 1,
       'overlay/create-card-controller.tsx': 2,
       'overlay/editor-controller.tsx': 1,
@@ -163,7 +167,7 @@ describe('every shipped catch under src/content is in the enumeration (t3-05 AC3
     }
     expect(actual).toEqual(pinned);
     const total = [...sites.values()].reduce((sum: number, hits: number[]) => sum + hits.length, 0);
-    expect(total).toBe(22);
+    expect(total).toBe(23);
   });
 });
 

@@ -61,6 +61,10 @@ import {
   CARD_REFUSAL_CLASS,
   CARD_ROOT_CLASS,
   CARD_STYLE_ATTRIBUTE,
+  ACTION_HIT_BOX_PX,
+  ACTION_ICON_PX,
+  FLAG_BUTTON_CLASS,
+  FLAG_ROOT_CLASS,
 } from '../src/content/overlay/card-style';
 import {
   createCreateCardController,
@@ -301,8 +305,27 @@ function refusalLineOf(overlay: OverlayHost): string | null {
   return line === null ? null : (line.textContent ?? '');
 }
 
+/**
+ * Mounts the card over a standing `note flag`, the way a reader does: a `pointerdown`
+ * inside the flag (ruling `A207`, task `t29-01`). `capture()` alone raises the flag and
+ * opens no card, so every case of this file that works with a card starts here.
+ */
+function pressFlag(overlay: OverlayHost): void {
+  const flag = overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`);
+  if (flag === null) {
+    throw new Error('expected the note flag inside the shadow root');
+  }
+  flag.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+}
+
 /** Types a draft into the open card and lets the counter and Save state settle. */
 async function typeDraft(overlay: OverlayHost, comment: string): Promise<void> {
+  // The press itself, so a case reads the card the way `capture()` + a press produces
+  // it; a case that already pressed (because it asserts the flag) calls this afterwards
+  // and finds the card where it left it.
+  if (overlay.root.querySelector(`.${CARD_INPUT_CLASS}`) === null) {
+    pressFlag(overlay);
+  }
   const field = inputOf(overlay);
   field.value = comment;
   field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -311,6 +334,9 @@ async function typeDraft(overlay: OverlayHost, comment: string): Promise<void> {
 
 /** Presses the card's `Сохранить`, whatever state the page is in at that moment. */
 async function pressSave(overlay: OverlayHost): Promise<void> {
+  if (overlay.root.querySelector(`.${CARD_CLASS}`) === null) {
+    pressFlag(overlay);
+  }
   saveButtonOf(overlay).click();
   await settle();
 }
@@ -330,6 +356,9 @@ function pressKey(
   key: string,
   modifier: 'ctrl' | 'meta' | null = null,
 ): void {
+  if (overlay.root.querySelector(`.${CARD_INPUT_CLASS}`) === null) {
+    pressFlag(overlay);
+  }
   inputOf(overlay).dispatchEvent(
     new KeyboardEvent('keydown', {
       key,
@@ -424,12 +453,23 @@ describe('one host, one wrapper, one stylesheet (AC1)', () => {
     const fixture = mount(selection('p1', 4, 15));
     await seedAuthor(fixture.port);
 
+    // `A207`: two capture attempts leave one **flag** and no card, and the second attempt
+    // is a no-op because the first one already stands something.
     await fixture.controller.capture();
     await fixture.controller.capture();
-    expect(fixture.controller.isOpen()).toBe(true);
+    expect(fixture.controller.isOpen()).toBe(false);
+    expect(fixture.controller.isFlagShown()).toBe(true);
     expect(document.querySelectorAll(`#${OVERLAY_HOST_ID}`)).toHaveLength(1);
+    expect(fixture.overlay.root.querySelectorAll(`.${FLAG_ROOT_CLASS}`)).toHaveLength(1);
+    expect(fixture.overlay.root.querySelectorAll(`.${FLAG_BUTTON_CLASS}`)).toHaveLength(1);
+    expect(cardOf(fixture.overlay)).toBeNull();
+
+    pressFlag(fixture.overlay);
+    expect(fixture.controller.isOpen()).toBe(true);
     expect(fixture.overlay.root.querySelectorAll(`.${CARD_ROOT_CLASS}`)).toHaveLength(1);
     expect(fixture.overlay.root.querySelectorAll(`.${CARD_CLASS}`)).toHaveLength(1);
+    // One widget at a time: the card took the flag's place.
+    expect(fixture.overlay.root.querySelectorAll(`.${FLAG_BUTTON_CLASS}`)).toHaveLength(0);
 
     // A closed card and a fresh capture must not add a second host, wrapper or
     // style element either: the page keeps exactly one element of the extension.
@@ -438,8 +478,10 @@ describe('one host, one wrapper, one stylesheet (AC1)', () => {
     await fixture.controller.capture();
     expect(document.querySelectorAll(`#${OVERLAY_HOST_ID}`)).toHaveLength(1);
     expect(fixture.overlay.root.querySelectorAll(`.${CARD_ROOT_CLASS}`)).toHaveLength(1);
+    expect(fixture.overlay.root.querySelectorAll(`.${FLAG_ROOT_CLASS}`)).toHaveLength(1);
     expect(fixture.overlay.root.querySelectorAll(`style[${CARD_STYLE_ATTRIBUTE}]`)).toHaveLength(1);
-    expect(fixture.overlay.root.querySelectorAll(`.${CARD_CLASS}`)).toHaveLength(1);
+    expect(fixture.overlay.root.querySelectorAll(`.${CARD_CLASS}`)).toHaveLength(0);
+    expect(fixture.overlay.root.querySelectorAll(`.${FLAG_BUTTON_CLASS}`)).toHaveLength(1);
 
     // The page gained exactly one element: everything else in it is the page's own.
     const pageElements = [...document.documentElement.children].filter(
@@ -496,6 +538,7 @@ describe('the settings gate before the card (AC5, ruling A31)', () => {
     const fixture = mount(selection('p1', 4, 15));
     await seedAuthor(fixture.port);
     await fixture.controller.capture();
+    pressFlag(fixture.overlay);
 
     expect(fixture.controller.isOpen()).toBe(true);
     expect(inputOf(fixture.overlay).getAttribute('aria-label')).toBe(CONTENT_STRINGS.commentInput);
@@ -518,7 +561,11 @@ describe('a selection with no span creates nothing (AC2)', () => {
 
     await fixture.controller.capture();
     expect(fixture.controller.isOpen()).toBe(false);
+    // `A207`: a selection with no span raises no widget at all — not a flag either,
+    // because a flag is an invitation to write a note that cannot exist.
+    expect(fixture.controller.isFlagShown()).toBe(false);
     expect(cardOf(fixture.overlay)).toBeNull();
+    expect(fixture.overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`)).toBeNull();
     expect(writesOtherThanSettings(fixture.port)).toHaveLength(0);
     expect(fixture.port.storedKeys()).toEqual([SETTINGS_KEY]);
   });
@@ -561,10 +608,24 @@ describe('a selection with no span creates nothing (AC2)', () => {
     await seedAuthor(fixture.port);
     await fixture.controller.capture();
 
-    // The `Range` is fed node-local UTF-16 offsets of the selected text node, and
-    // the card lands below the reported box (ruling A30: 100 + 18 + 8).
+    // The `Range` is fed node-local UTF-16 offsets of the selected text node, and both
+    // widgets land at the same `card placement` of it (`A30`, `A207`): below the reported
+    // box (100 + 18 + 8). The capture measured once for the flag; the press measured the
+    // same fragment again to place the card, which is why the seam sees two passes.
     const fragment = textOf('p1');
     expect(fixture.measured).toEqual([{ node: fragment, start: 4, end: 15 }]);
+    const flagWrapper = fixture.overlay.root.querySelector(`.${FLAG_ROOT_CLASS}`);
+    if (!(flagWrapper instanceof HTMLElement)) {
+      throw new Error('expected the positioned flag wrapper inside the shadow root');
+    }
+    expect(flagWrapper.style.left).toBe(`${String(FRAGMENT_BOX.left)}px`);
+    expect(flagWrapper.style.top).toBe(`${String(FRAGMENT_BOX.top + FRAGMENT_BOX.height + 8)}px`);
+
+    pressFlag(fixture.overlay);
+    expect(fixture.measured).toEqual([
+      { node: fragment, start: 4, end: 15 },
+      { node: fragment, start: 4, end: 15 },
+    ]);
     const wrapper = fixture.overlay.root.querySelector(`.${CARD_ROOT_CLASS}`);
     if (!(wrapper instanceof HTMLElement)) {
       throw new Error('expected the positioned wrapper inside the shadow root');
@@ -770,7 +831,11 @@ describe('the contained own selection opens nothing (t5-03 AC4, AC5, AC6; ruling
     await fixture.controller.capture();
 
     // Ruling `A93` stands: the foreign note is neither a blocker nor an owner of these
-    // words for this reader, so the card opens exactly as it did before `A103`.
+    // words for this reader, so the widget appears exactly as it did before `A103` — the
+    // flag, since `A207`, and its press opens the card.
+    expect(fixture.controller.isFlagShown()).toBe(true);
+    expect(cardOf(fixture.overlay)).toBeNull();
+    pressFlag(fixture.overlay);
     expect(fixture.controller.isOpen()).toBe(true);
     expect(cardOf(fixture.overlay)).not.toBeNull();
   });
@@ -787,6 +852,8 @@ describe('the contained own selection opens nothing (t5-03 AC4, AC5, AC6; ruling
     expect(painted).toHaveLength(1);
 
     await fixture.controller.capture();
+    expect(fixture.controller.isFlagShown()).toBe(true);
+    pressFlag(fixture.overlay);
     expect(fixture.controller.isOpen()).toBe(true);
 
     await typeAndSave(fixture.overlay, 'a draft that crosses my own note');
@@ -836,6 +903,7 @@ describe('a page whose text carries an astral character before the selection (t3
     await seedAuthor(fixture.port);
 
     await fixture.controller.capture();
+    pressFlag(fixture.overlay);
     expect(fixture.controller.isOpen()).toBe(true);
 
     await typeAndSave(fixture.overlay, 'first note');
@@ -853,6 +921,7 @@ describe('a page whose text carries an astral character before the selection (t3
     await seedAuthor(fixture.port);
 
     await fixture.controller.capture();
+    pressFlag(fixture.overlay);
     expect(fixture.controller.isOpen()).toBe(true);
     expect(cardOf(fixture.overlay)).not.toBeNull();
 
@@ -946,6 +1015,9 @@ describe('an open card is reachable by the keyboard (t3-02b AC1, t3-01 remark 4)
     const recorder: FocusCallRecorder = recordFocusCalls();
     try {
       await fixture.controller.capture();
+      // `A207`: the press on the flag is the second half of "opening", and it is held to
+      // the same `A111` count of zero as the capture that raised the flag.
+      pressFlag(fixture.overlay);
 
       // The card really is open — and it opened without touching the caret. The page's
       // own button is still the document's answer, the shadow tree answers no active
@@ -1081,6 +1153,10 @@ describe('the card takes no focus and hands nothing back (A111, t6-01 AC1; the r
   async function openCard(fixture: Fixture, control: HTMLElement): Promise<void> {
     await seedAuthor(fixture.port);
     await fixture.controller.capture();
+    // `A207`: the capture raises the flag, the press opens the card, and the press makes
+    // no focus call either — that is the half this helper's cases keep asserting.
+    expect(fixture.controller.isFlagShown()).toBe(true);
+    pressFlag(fixture.overlay);
     expect(fixture.controller.isOpen()).toBe(true);
     expect(fixture.overlay.root.activeElement).toBeNull();
     expect(document.activeElement).toBe(control);
@@ -1293,6 +1369,7 @@ describe('a card the reader typed into hands the caret back (t6-02 AC5, AC6; rul
   async function openTypedCard(fixture: Fixture, control: HTMLElement): Promise<void> {
     await seedAuthor(fixture.port);
     await fixture.controller.capture();
+    pressFlag(fixture.overlay);
     expect(fixture.controller.isOpen()).toBe(true);
     expect(document.activeElement).toBe(control);
 
@@ -1494,10 +1571,16 @@ describe('the page moved its words between the open and the save (t3-02b AC2, ru
     const fixture = mount(selection('p1', 4, 15));
     await seedAuthor(fixture.port);
     await fixture.controller.capture();
+    pressFlag(fixture.overlay);
     expect(fixture.controller.isOpen()).toBe(true);
     // The open-time measurement, read off the controller's own measurement seam:
-    // the card measured node-local offsets 4..15, which covered "quick brown".
-    expect(fixture.measured).toEqual([{ node: textOf('p1'), start: 4, end: 15 }]);
+    // the card measured node-local offsets 4..15, which covered "quick brown". Since
+    // `A207` it is measured twice — once to place the flag, once to place the card — on
+    // the same seam and the same numbers.
+    expect(fixture.measured).toEqual([
+      { node: textOf('p1'), start: 4, end: 15 },
+      { node: textOf('p1'), start: 4, end: 15 },
+    ]);
     await typeDraft(fixture.overlay, 'my note');
 
     const article = document.getElementById('art');
@@ -1582,6 +1665,15 @@ describe('a zero-area fragment box does not place the card (ruling A65)', () => 
     await seedAuthor(fixture.port);
 
     await fixture.controller.capture();
+    // The flag follows the same `A65` rule, and so does the card its press opens.
+    const flagWrapper = fixture.overlay.root.querySelector(`.${FLAG_ROOT_CLASS}`);
+    if (!(flagWrapper instanceof HTMLElement)) {
+      throw new Error('expected the positioned flag wrapper inside the shadow root');
+    }
+    expect(flagWrapper.style.left).toBe(`${String(CARD_VIEWPORT_GUTTER_PX)}px`);
+    expect(flagWrapper.style.top).toBe(`${String(CARD_VIEWPORT_GUTTER_PX)}px`);
+
+    pressFlag(fixture.overlay);
     expect(fixture.controller.isOpen()).toBe(true);
 
     const wrapper = wrapperOf(fixture.overlay);
@@ -1603,22 +1695,266 @@ describe('a zero-area fragment box does not place the card (ruling A65)', () => 
       '</article>',
     ].join('\n');
     const boxes: Box[] = [COLLAPSED_BOX, { left: 300, top: 200, width: 60, height: 18 }];
+    // The measurement runs twice since `A207` — the flag, then the card its press opened —
+    // so the answer depends on the position **within** a pass, never on the call count.
     let calls = 0;
     const fixture = mount(selectionAcross('p1', 0, 'p2', 13), (): Box => {
-      const box = boxes[calls];
+      const box = boxes[calls % boxes.length];
       calls += 1;
       return box ?? COLLAPSED_BOX;
     });
     await seedAuthor(fixture.port);
 
     await fixture.controller.capture();
+    pressFlag(fixture.overlay);
     expect(fixture.controller.isOpen()).toBe(true);
-    expect(fixture.measured).toHaveLength(2);
+    // Two fragments per measurement, and two measurements since `A207`: one to place the
+    // flag, and the same one again to place the card its press opened.
+    expect(fixture.measured).toHaveLength(4);
     const wrapper = wrapperOf(fixture.overlay);
     if (wrapper === null) {
       throw new Error('expected the positioned wrapper inside the shadow root');
     }
     expect(wrapper.style.left).toBe('300px');
     expect(wrapper.style.top).toBe('226px');
+  });
+});
+
+/**
+ * The flag phase (ruling `A207`, task `t29-01`): a settled selection raises a `note flag`
+ * instead of a card, and the card appears only when somebody presses the flag.
+ *
+ * These cases are the controller half of the task's AC1-AC4. The wiring half — which
+ * browser event reaches which call — is `tests/content-card-events.spec.ts`, and the
+ * worker half of the shortcut is `tests/content-make-note-command.spec.ts`. Here the
+ * question is what `capture()` mounts, what `openCard()` reuses, and what neither of them
+ * costs.
+ */
+describe('a settled selection raises the note flag, not the card (A207, t29-01 AC1)', () => {
+  function flagButtonOf(overlay: OverlayHost): HTMLButtonElement {
+    const button = overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`);
+    if (!(button instanceof HTMLButtonElement)) {
+      throw new Error('expected the note flag button inside the shadow root');
+    }
+    return button;
+  }
+
+  it('mounts the flag with the Russian string as hint, accessible name and title', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+
+    await fixture.controller.capture();
+
+    const flag = flagButtonOf(fixture.overlay);
+    expect(flag.tagName).toBe('BUTTON');
+    expect(flag.getAttribute('type')).toBe('button');
+    expect(flag.getAttribute('title')).toBe('Сделать заметку');
+    expect(flag.getAttribute('aria-label')).toBe('Сделать заметку');
+    expect(CONTENT_STRINGS.noteFlag).toBe('Сделать заметку');
+    // A white-space read of the visible text: the control carries no word of its own, and
+    // a `title` is the visible hint a browser paints on hover.
+    expect((flag.textContent ?? '').trim()).toBe('');
+    // One widget at a time: the flag stands where a card would have stood, and there is
+    // no textarea, no counter and no action row while it stands.
+    expect(cardOf(fixture.overlay)).toBeNull();
+    expect(fixture.overlay.root.querySelectorAll('textarea')).toHaveLength(0);
+    expect(fixture.overlay.root.querySelector(`.${CARD_COUNTER_CLASS}`)).toBeNull();
+    expect(fixture.overlay.root.querySelector(`.${CARD_ACTIONS_CLASS}`)).toBeNull();
+    expect(fixture.overlay.host.hidden).toBe(false);
+    expect(fixture.controller.isOpen()).toBe(false);
+    expect(fixture.controller.isFlagShown()).toBe(true);
+  });
+
+  it('draws the flag as an inline svg in a 24 px box, the A114 icon-only shape', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+
+    const flag = flagButtonOf(fixture.overlay);
+    const glyph = flag.querySelector('svg');
+    if (!(glyph instanceof SVGElement)) {
+      throw new Error('expected the inline svg of the flag');
+    }
+    // Every value `all: initial` would have left unset is stated on the element as well as
+    // in the stylesheet (`A207`'s "explicit width, height, fill and stroke").
+    expect(glyph.getAttribute('width')).toBe(String(ACTION_ICON_PX));
+    expect(glyph.getAttribute('height')).toBe(String(ACTION_ICON_PX));
+    expect(glyph.getAttribute('fill')).toBe('none');
+    expect(glyph.getAttribute('stroke')).toBe('currentColor');
+    expect(glyph.getAttribute('aria-hidden')).toBe('true');
+    expect(flag.querySelectorAll('svg')).toHaveLength(1);
+    expect(CARD_CSS).toContain(`.${FLAG_BUTTON_CLASS} {`);
+    expect(CARD_CSS).toContain(`width: ${String(ACTION_HIT_BOX_PX)}px;`);
+  });
+
+  it('writes nothing and asks core for no write while the flag stands', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+
+    await fixture.controller.capture();
+
+    expect(writesOtherThanSettings(fixture.port)).toHaveLength(0);
+    expect(fixture.port.storedKeys()).toEqual([SETTINGS_KEY]);
+  });
+});
+
+describe('the press mounts the card over the same session (A207, t29-01 AC2)', () => {
+  it('opens the card with an empty field, `0/256` and no second capture pass', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+
+    await fixture.controller.capture();
+    expect(fixture.controller.isFlagShown()).toBe(true);
+    // The measurement seam is the only observable of "did the press capture again": the
+    // flag measured the selection once, and the card re-measures the same fragment from
+    // the **captured** boundaries, never from the page selection.
+    const measuredByFlag = fixture.measured.length;
+    expect(measuredByFlag).toBe(1);
+
+    pressFlag(fixture.overlay);
+    expect(fixture.measured.slice(0, measuredByFlag)).toEqual([
+      { node: textOf('p1'), start: 4, end: 15 },
+    ]);
+
+    const field = inputOf(fixture.overlay);
+    expect(field.value).toBe('');
+    const counter = fixture.overlay.root.querySelector(`.${CARD_COUNTER_CLASS}`);
+    expect(counter === null ? null : counter.textContent).toBe('0/256');
+    expect(saveButtonOf(fixture.overlay).disabled).toBe(true);
+    expect(fixture.controller.isOpen()).toBe(true);
+    // One widget stands: the flag is gone with the card in its place.
+    expect(fixture.overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`)).toBeNull();
+  });
+
+  it('keeps the captured boundaries, so the save stores the words the flag stood for (A29)', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+    // The page selection moves **after** the flag was raised and before the press: the
+    // press re-reads no selection, so the note is written on the words the reader pointed
+    // at, never on whatever the caret wandered to.
+    const pageSelection = document.getSelection();
+    if (pageSelection === null) {
+      throw new Error('fixture needs a document selection');
+    }
+    const other = document.createRange();
+    other.setStart(textOf('p2'), 0);
+    other.setEnd(textOf('p2'), 6);
+    pageSelection.removeAllRanges();
+    pageSelection.addRange(other);
+
+    pressFlag(fixture.overlay);
+    await typeAndSave(fixture.overlay, 'my note');
+
+    const page = await loadEntries(fixture.port, PAGE_URL);
+    expect(page.entries).toHaveLength(1);
+    expect(page.entries[0]?.text).toBe('quick brown');
+    expect(page.entries[0]?.comment).toBe('my note');
+  });
+
+  it('opens nothing when no flag stands (A208: the command with no flag is a no-op)', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+
+    fixture.controller.openCard();
+
+    expect(fixture.controller.isOpen()).toBe(false);
+    expect(cardOf(fixture.overlay)).toBeNull();
+    expect(fixture.overlay.host.hidden).toBe(true);
+    expect(writesOtherThanSettings(fixture.port)).toHaveLength(0);
+  });
+
+  it('does not open a second card when one is already open', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+    pressFlag(fixture.overlay);
+    await typeDraft(fixture.overlay, 'a draft that must survive');
+
+    fixture.controller.openCard();
+
+    expect(fixture.controller.isOpen()).toBe(true);
+    expect(fixture.overlay.root.querySelectorAll(`.${CARD_CLASS}`)).toHaveLength(1);
+    expect(inputOf(fixture.overlay).value).toBe('a draft that must survive');
+  });
+});
+
+describe('the flag is closed, never repositioned, and writes nothing (A32, t29-01 AC3)', () => {
+  it('closes on `close()` without a write and hides the host again', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+    expect(fixture.overlay.host.hidden).toBe(false);
+
+    fixture.controller.close();
+
+    expect(fixture.controller.isFlagShown()).toBe(false);
+    expect(fixture.overlay.host.hidden).toBe(true);
+    expect(fixture.overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`)).toBeNull();
+    expect(writesOtherThanSettings(fixture.port)).toHaveLength(0);
+  });
+
+  it('reports a moved selection as a change while the flag stands, and the same one as none', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+
+    expect(fixture.controller.selectionMovedElsewhere(null)).toBe(false);
+    expect(fixture.controller.selectionMovedElsewhere(rangeIn(textOf('p1'), 4, 15))).toBe(false);
+    expect(fixture.controller.selectionMovedElsewhere(rangeIn(textOf('p1'), 6, 19))).toBe(true);
+  });
+
+  it('starts a fresh capture once the flag was closed', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+    await seedAuthor(fixture.port);
+    await fixture.controller.capture();
+    fixture.controller.close();
+
+    await fixture.controller.capture();
+
+    expect(fixture.controller.isFlagShown()).toBe(true);
+    expect(fixture.overlay.root.querySelectorAll(`.${FLAG_BUTTON_CLASS}`)).toHaveLength(1);
+  });
+});
+
+describe('the flag phase keeps the gates of the card (t29-01 AC6)', () => {
+  it('raises no flag when the settings gate refuses the name (A31)', async () => {
+    const fixture = mount(selection('p1', 4, 15));
+
+    await fixture.controller.capture();
+
+    expect(fixture.controller.isFlagShown()).toBe(false);
+    expect(fixture.overlay.host.hidden).toBe(true);
+    // And the shortcut behind the same door opens nothing either.
+    fixture.controller.openCard();
+    expect(fixture.controller.isOpen()).toBe(false);
+    expect(fixture.overlay.host.hidden).toBe(true);
+  });
+
+  it('raises no flag for a contained own selection (A103)', async () => {
+    const fixture = mount(selection('p1', 5, 12));
+    await seedAuthor(fixture.port);
+    await seedEntry(fixture.port, rangeIn(textOf('p1'), 4, 15), 'the note I wrote here');
+    await fixture.paint();
+
+    await fixture.controller.capture();
+
+    expect(fixture.controller.isFlagShown()).toBe(false);
+    expect(fixture.overlay.host.hidden).toBe(true);
+    expect(fixture.overlay.root.querySelector(`.${FLAG_BUTTON_CLASS}`)).toBeNull();
+  });
+
+  it('raises no flag when the anchor measurement throws (A64)', async () => {
+    const fixture = mount(selection('p1', 4, 15), (): Box => {
+      throw new Error("Failed to execute 'setStart' on 'Range': IndexSizeError");
+    });
+    await seedAuthor(fixture.port);
+
+    await fixture.controller.capture();
+
+    expect(fixture.controller.isFlagShown()).toBe(false);
+    expect(fixture.controller.isOpen()).toBe(false);
+    expect(fixture.overlay.host.hidden).toBe(true);
+    expect(writesOtherThanSettings(fixture.port)).toHaveLength(0);
   });
 });

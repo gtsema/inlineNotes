@@ -73,6 +73,20 @@
  * Everything the controller reads from the environment arrives either through the
  * injected options or through the `Document` it is given, so the whole machine runs
  * in a unit test with an in-memory storage port.
+ *
+ * **The flag phase** (ruling `A207`, task `t29-01`). Since `A207` a settled selection no
+ * longer mounts the card: `capture` mounts a `note flag` over the selection it measured,
+ * and the card is mounted only by `openCard` — which a `pointerdown` on the flag or the
+ * `make-note shortcut` reaches (`A208`). Two phases, one session: the selection read, the
+ * settings gate (`A31`), the `contained own selection` silence (`A103`), the span capture
+ * and the anchor measurement all still happen once, in `capture`, and `openCard` reuses
+ * their outcome. Nothing is re-read at the press: the card stands over the boundaries the
+ * flag was raised for, not over whatever the page holds a moment later, so a press can
+ * never store a note on words the reader did not point at. `openCard` makes **no focus
+ * call** either (`A111` unchanged by this task): the caret still arrives only by typing
+ * (`A112`). The flag is removed as the card mounts, because one widget stands at a time,
+ * and the flag's lifetime is the card's (`A32`): `close` closes whichever of the two
+ * stands, writes nothing, and never repositions either.
  */
 
 import { render } from 'preact';
@@ -91,12 +105,13 @@ import { currentAuthorName, createNote } from '../create/create-note';
 import type { CreateNoteResult } from '../create/create-note';
 import { placeCard, placeCardInViewport } from './card-placement';
 import type { Viewport } from './card-placement';
-import { CARD_ROOT_CLASS, WIDGET_ROOT_CLASS, ensureCardStyle } from './card-style';
+import { CARD_ROOT_CLASS, FLAG_ROOT_CLASS, WIDGET_ROOT_CLASS, ensureCardStyle } from './card-style';
 import { isContainedOwnSelection } from './contained-own-selection';
 import { CreateCard } from './create-card';
 import { createFocusHandoff } from './focus-handoff';
 import { setOverlayHostHidden } from './host';
 import type { OverlayHost } from './host';
+import { NoteFlag } from './note-flag';
 import type { PaintedEntry } from '../paint/paint-plan';
 import type { Entry } from '../../core/entry';
 import type { RandomSource } from '../../core/entry-rules';
@@ -142,17 +157,51 @@ interface CardSession {
   readonly boundaries: SelectionBoundaries;
 }
 
+/**
+ * The standing `note flag` (ruling `A207`, task `t29-01`): the selection it was raised
+ * for, the name the settings gate answered, and where it was placed. It holds no draft,
+ * so there is nothing else to keep — the card that a press opens is built from exactly
+ * these three fields, and from no fresh read of the page.
+ */
+interface FlagSession {
+  readonly range: Range;
+  readonly root: Node;
+  readonly authorName: string;
+  readonly boundaries: SelectionBoundaries;
+}
+
 /** The controller the page wiring talks to. */
 export interface CreateCardController {
-  /** One capture attempt: settings gate, capture, placement, mount. */
-  capture(): Promise<void>;
-  /** Closes the card and writes nothing. */
-  close(): void;
-  isOpen(): boolean;
   /**
-   * Ruling `A32`: `true` when an open card's selection has moved to other
-   * boundary points. A collapsed or empty page selection answers `false`: the
-   * card keeps its text, because the user may be typing.
+   * One capture attempt: settings gate, `contained own selection` silence, capture,
+   * measurement, and the `note flag` mounted at the `card placement` (ruling `A207`).
+   * It mounts **no** card: that is `openCard`'s work, reached by a press on the flag or
+   * by the `make-note shortcut`.
+   */
+  capture(): Promise<void>;
+  /**
+   * Opens the card over the standing flag (ruling `A207`, task `t29-01`): the press on
+   * the flag and the `make-note shortcut` (`A208`) both land here.
+   *
+   * It is a no-op when no flag stands — with nothing selected there is nothing to write a
+   * note about, and the shortcut is a keyboard substitute for the **press**, not for the
+   * selection. It re-reads no selection, re-measures nothing and calls no focus
+   * (`A111`): the card it mounts stands over the boundaries and the anchor box `capture`
+   * already resolved.
+   */
+  openCard(): void;
+  /** Closes whichever widget stands — the card or the flag — and writes nothing. */
+  close(): void;
+  /** `true` while the **card** is open (the flag is not a card: it holds no draft). */
+  isOpen(): boolean;
+  /** `true` while the flag stands and no card does. */
+  isFlagShown(): boolean;
+  /**
+   * Ruling `A32`: `true` when the selection of the standing widget has moved to other
+   * boundary points. The same question is asked of the card and of the flag, because the
+   * flag's lifetime is the card's: a selection that moved closes either one and writes
+   * nothing. A collapsed or empty page selection answers `false`: an open card keeps its
+   * text, because the user may be typing.
    */
   selectionMovedElsewhere(range: Range | null): boolean;
   /**
@@ -175,11 +224,17 @@ export function createCreateCardController(
   options: CreateCardOptions,
 ): CreateCardController {
   const wrapper = ensureCardWrapper(doc, overlay.root);
+  const flagWrapper = ensureFlagWrapper(doc, overlay.root);
   const rangeFor = options.rangeFor ?? documentRangeForFragment(doc);
   const readSelection = options.readSelection ?? capturePageSelection;
   const viewport = options.viewport ?? defaultViewportOf(doc);
 
   let session: CardSession | null = null;
+  /**
+   * The flag that stands when no card does (ruling `A207`). It holds the selection the
+   * card will be opened over, so a press re-reads nothing.
+   */
+  let flag: FlagSession | null = null;
 
   /**
    * The card's focus handover: opened by the typing keystroke of ruling `A112` and
@@ -212,6 +267,11 @@ export function createCreateCardController(
     return result;
   }
 
+  /**
+   * Opens the card over a captured selection (ruling `A30` for the placement, `A111` for
+   * the absent focus call). Reached from exactly one place since `A207`: `openCard`, which
+   * is the flag's press and the `make-note shortcut` behind it.
+   */
   function open(
     selection: CapturedSelection,
     authorName: string,
@@ -234,6 +294,89 @@ export function createCreateCardController(
   }
 
   /**
+   * Raises the `note flag` (ruling `A207`, task `t29-01`): the widget a settled selection
+   * shows instead of the card, at the placement the card itself would take.
+   *
+   * It is removed before it is mounted again, so a second capture can never leave two
+   * flags in the shadow root; it holds the captured selection for `openCard` and nothing
+   * else. No focus call runs here either — a flag the reader did not ask for must not move
+   * the caret, and the flag holds nothing to type into (`A111`).
+   */
+  function showFlag(
+    selection: CapturedSelection,
+    authorName: string,
+    anchorBox: Box | null,
+  ): void {
+    hideFlag();
+    flag = {
+      range: selection.range,
+      root: selection.root,
+      authorName,
+      boundaries: selectionBoundaries(selection.range),
+    };
+    render(<NoteFlag onPress={openCard} />, flagWrapper);
+    setOverlayHostHidden(overlay, false);
+    positionFlag(anchorBox);
+  }
+
+  /** Removes the standing flag, without hiding the host (the card's `close` does that). */
+  function hideFlag(): void {
+    if (flag === null) {
+      return;
+    }
+    flag = null;
+    render(null, flagWrapper);
+    flagWrapper.style.left = '';
+    flagWrapper.style.top = '';
+  }
+
+  /**
+   * The flag's press, and the `make-note shortcut` behind it (rulings `A207`, `A208`):
+   * the card opens over **the same** captured session.
+   *
+   * Two guards, and each of them is a sentence of the spec: with no flag standing there is
+   * nothing to open, and nothing at all happens (the command with no flag is a no-op);
+   * with a card already open the flag is already gone (one widget at a time), so a second
+   * card over one selection is impossible.
+   *
+   * The selection is not re-read at the press. The anchor box is measured again from the
+   * fragments the capture kept, and it is never taken from the flag's own box, which is a
+   * different and much smaller thing: the flag was placed against the selection's box, and
+   * this is the same placement rule against the same anchor.
+   */
+  function openCard(): void {
+    if (flag === null || session !== null) {
+      return;
+    }
+    const pending: FlagSession = flag;
+    hideFlag();
+    open(
+      { range: pending.range, root: pending.root },
+      pending.authorName,
+      measuredBoxOf(pending),
+    );
+  }
+
+  /**
+   * The anchor box of a standing flag's selection, measured at the press.
+   *
+   * The capture already measured once, and that answer decided whether a widget appears at
+   * all (`A64`). Here the same measurement decides **where** the card goes: a measurement
+   * that throws, or a span that is gone from the page, answers "no box", which is the
+   * viewport rule of `A65`. The card still opens, because the flag the reader pressed is
+   * proof the span existed, and a reader who asked for the field is served before a corner
+   * is made exact.
+   */
+  function measuredBoxOf(standing: FlagSession): Box | null {
+    const span = captureFromPage({ range: standing.range, root: standing.root });
+    if (span === null) {
+      return null;
+    }
+    const measured = measureAnchorBox(span.fragments);
+    return measured.ok ? measured.box : null;
+  }
+
+  /**
    * `A112` (task `t6-02`): the door is the keystroke. Guarded here as well as in
    * `card-events.ts` — a keystroke that finds no open card moves nothing — and the
    * reveal has already happened, because a field inside a hidden host takes no focus
@@ -247,7 +390,16 @@ export function createCreateCardController(
   }
 
   function close(): void {
+    // `A32` governs one lifetime for both widgets: a scroll, a selection that moved and a
+    // press outside the host close whichever of the two stands, and write nothing.
+    const hadSomething = session !== null || flag !== null;
+    hideFlag();
     if (session === null) {
+      if (hadSomething) {
+        setOverlayHostHidden(overlay, true);
+      }
+      // A close of a flag restores nothing: the flag never took the caret, so the handover
+      // was never opened and forcing one here would invent a focus move (`A111`).
       return;
     }
     session = null;
@@ -280,6 +432,24 @@ export function createCreateCardController(
         : placeCard(anchorBox, cardBox, viewport());
     wrapper.style.left = `${String(position.left)}px`;
     wrapper.style.top = `${String(position.top)}px`;
+  }
+
+  /**
+   * The flag's placement (ruling `A207`): **the same** `card placement` rule as the card,
+   * against the same measured anchor box, so the flag and the card it opens cannot sit in
+   * different places. Only the box being placed differs — the flag is 24 px where the card
+   * is 300 wide — so a flag near the bottom of the window may sit above the selection where
+   * the card would sit below it. That is the rule answering two different boxes, not a
+   * second rule.
+   */
+  function positionFlag(anchorBox: Box | null): void {
+    const flagBox = boxOf(flagWrapper);
+    const position =
+      anchorBox === null
+        ? placeCardInViewport(flagBox, viewport())
+        : placeCard(anchorBox, flagBox, viewport());
+    flagWrapper.style.left = `${String(position.left)}px`;
+    flagWrapper.style.top = `${String(position.top)}px`;
   }
 
   /**
@@ -325,10 +495,11 @@ export function createCreateCardController(
 
   /**
    * One capture attempt: settings gate, the `contained own selection` silence, capture,
-   * placement, mount.
+   * measurement, and the `note flag` (ruling `A207`). The card is **not** mounted here —
+   * that is `openCard`, reached by a press on the flag or by the `make-note shortcut`.
    */
   async function capture(): Promise<void> {
-    if (session !== null) {
+    if (session !== null || flag !== null) {
       return;
     }
     const selection = readSelection(doc, overlay.host);
@@ -341,8 +512,9 @@ export function createCreateCardController(
     }
     if (isContainedOwnSelection(options.paintedEntries(), selection.range, authorName)) {
       // `A103`: the page already says everything this selection would say — the note is
-      // painted there and its `tooltip` answers a pointer inside it. No card, and no
-      // editor either: a selection is not the click that opens one (ruling `A96`).
+      // painted there and its `tooltip` answers a pointer inside it. Flow 1 of the spec is
+      // explicit that this silence covers the flag too: **no widget at all**, and no editor
+      // either, because a selection is not the click that opens one (ruling `A96`).
       return;
     }
     const span = captureFromPage(selection);
@@ -351,38 +523,61 @@ export function createCreateCardController(
     }
     const measured = measureAnchorBox(span.fragments);
     if (!measured.ok) {
-      // `A64`: no coordinates, so no card. Nothing was mounted and nothing is written.
+      // `A64`: no coordinates, so no widget. Nothing was mounted and nothing is written.
       return;
     }
-    open(selection, authorName, measured.box);
+    showFlag(selection, authorName, measured.box);
   }
 
+  /**
+   * The `A32` question, asked of whichever widget stands: the flag holds the same
+   * boundaries the card would, so a selection that moved closes the flag exactly as it
+   * closes the card — and writes nothing either way.
+   */
   function selectionMovedElsewhere(range: Range | null): boolean {
-    if (session === null || range === null) {
+    const standing = session ?? flag;
+    if (standing === null || range === null) {
       return false;
     }
-    return !sameSelectionBoundaries(session.boundaries, selectionBoundaries(range));
+    return !sameSelectionBoundaries(standing.boundaries, selectionBoundaries(range));
   }
 
   return {
     capture,
+    openCard,
     close,
     isOpen: (): boolean => session !== null,
+    isFlagShown: (): boolean => flag !== null,
     selectionMovedElsewhere,
     takeCaretForTyping,
   };
 }
 
-/** The one wrapper element of the card inside a shadow root. */
+/** The one card wrapper element inside a shadow root. */
 function ensureCardWrapper(doc: Document, root: ShadowRoot): HTMLElement {
-  const existing = root.querySelector(`.${CARD_ROOT_CLASS}`);
+  return ensureWrapper(doc, root, CARD_ROOT_CLASS);
+}
+
+/** The one flag wrapper element inside a shadow root (ruling `A207`). */
+function ensureFlagWrapper(doc: Document, root: ShadowRoot): HTMLElement {
+  return ensureWrapper(doc, root, FLAG_ROOT_CLASS);
+}
+
+/**
+ * One positioned wrapper per widget class. Every wrapper carries
+ * `WIDGET_ROOT_CLASS` — the class the stylesheet is written against — plus its own
+ * identity class, so a controller finds its own element and a test counts one widget at a
+ * time (`card-style.ts`).
+ */
+function ensureWrapper(doc: Document, root: ShadowRoot, identityClass: string): HTMLElement {
+  const existing = root.querySelector(`.${identityClass}`);
   if (existing instanceof HTMLElement) {
     ensureCardStyle(doc, root);
     return existing;
   }
   ensureCardStyle(doc, root);
   const wrapper = doc.createElement('div');
-  wrapper.className = `${WIDGET_ROOT_CLASS} ${CARD_ROOT_CLASS}`;
+  wrapper.className = `${WIDGET_ROOT_CLASS} ${identityClass}`;
   root.append(wrapper);
   return wrapper;
 }

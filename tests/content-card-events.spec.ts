@@ -45,7 +45,7 @@ import {
 } from '../src/content/overlay/card-events';
 import { createCreateCardController } from '../src/content/overlay/create-card-controller';
 import { ensureOverlayHost, OVERLAY_HOST_ID } from '../src/content/overlay/host';
-import { CARD_CLASS, CARD_INPUT_CLASS } from '../src/content/overlay/card-style';
+import { CARD_CLASS, CARD_INPUT_CLASS, FLAG_BUTTON_CLASS } from '../src/content/overlay/card-style';
 import { isInsideOverlayHost } from '../src/content/capture/page-selection';
 import { saveSettings } from '../src/core/settings-store';
 import { MemoryStoragePort } from './support/memory-storage-port';
@@ -99,7 +99,10 @@ interface Wiring {
   readonly host: HTMLElement;
   readonly root: ShadowRoot;
   readonly cardCount: () => number;
+  /** Count of standing `note flags` (ruling `A207`). */
+  readonly flagCount: () => number;
   readonly isOpen: () => boolean;
+  readonly isFlagShown: () => boolean;
   readonly dispose: CardEventBinding;
 }
 
@@ -139,11 +142,34 @@ function fireSelectionChange(): void {
   document.dispatchEvent(new Event('selectionchange'));
 }
 
-/** Opens the card for the current document selection and waits for the settle. */
-async function openCard(wiring: Wiring): Promise<void> {
+/** Waits for the settle and asserts that it raised the `note flag` and no card (`A207`). */
+async function raiseFlag(wiring: Wiring): Promise<void> {
   await wait(SETTLE_MS + 30);
+  expect(wiring.isFlagShown()).toBe(true);
+  expect(wiring.flagCount()).toBe(1);
+  expect(wiring.isOpen()).toBe(false);
+  expect(wiring.cardCount()).toBe(0);
+}
+
+/** The press on the flag — the reader's own request, which opens the card (`A207`). */
+function pressFlag(wiring: Wiring): void {
+  const flag = wiring.root.querySelector(`.${FLAG_BUTTON_CLASS}`);
+  if (flag === null) {
+    throw new Error('expected the note flag inside the shadow root');
+  }
+  flag.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+}
+
+/**
+ * Opens the card the way the page really does since `A207`: the settle raises the flag,
+ * and a `pointerdown` inside the flag mounts the card.
+ */
+async function openCard(wiring: Wiring): Promise<void> {
+  await raiseFlag(wiring);
+  pressFlag(wiring);
   expect(wiring.isOpen()).toBe(true);
   expect(wiring.cardCount()).toBe(1);
+  expect(wiring.flagCount()).toBe(0);
 }
 
 /** The binding of the running test, so its listeners never leak into the next. */
@@ -176,7 +202,9 @@ async function wire(): Promise<Wiring> {
     host: overlay.host,
     root: overlay.root,
     cardCount: (): number => overlay.root.querySelectorAll(`.${CARD_CLASS}`).length,
+    flagCount: (): number => overlay.root.querySelectorAll(`.${FLAG_BUTTON_CLASS}`).length,
     isOpen: (): boolean => controller.isOpen(),
+    isFlagShown: (): boolean => controller.isFlagShown(),
     dispose,
   };
 }
@@ -312,11 +340,14 @@ describe('an open card is closed, not repositioned (A32)', () => {
     expect(wiring.isOpen()).toBe(false);
     expect(wiring.cardCount()).toBe(0);
 
-    // Flow 1 happening again: the settled selection gets its own card, and the
-    // page still holds exactly one card element.
+    // Flow 1 happening again, and since `A207` its first step is the flag: the settled
+    // selection raises its own flag and no card, and the page still holds exactly one of
+    // each at most.
     await wait(SETTLE_MS + 30);
-    expect(wiring.isOpen()).toBe(true);
-    expect(wiring.cardCount()).toBe(1);
+    expect(wiring.isFlagShown()).toBe(true);
+    expect(wiring.flagCount()).toBe(1);
+    expect(wiring.isOpen()).toBe(false);
+    expect(wiring.cardCount()).toBe(0);
   });
 
   it('keeps the card for a selection event from inside the shadow tree', async () => {
@@ -498,7 +529,9 @@ describe('a keystroke that is not the door (t6-02 AC3)', () => {
     { label: 'Tab', init: { key: 'Tab' } },
     { label: 'Enter', init: { key: 'Enter' } },
     { label: 'Backspace', init: { key: 'Backspace' } },
-    { label: 'Escape', init: { key: 'Escape' } },
+    // `Escape` left this list in `t29-01`: it is not a door either, but it is a **close**
+    // (`A32`), so it is driven by its own case in "`Esc` closes the widget and writes
+    // nothing" rather than asserted to leave a card standing.
     { label: 'ArrowDown', init: { key: 'ArrowDown' } },
     { label: 'a with ctrlKey', init: { key: 'a', ctrl: true } },
     { label: 'п with metaKey', init: { key: 'п', meta: true } },
@@ -601,5 +634,210 @@ describe('no artifact claims that Tab is the way in (t6-02 AC7, AC8)', () => {
     expect(spec).toContain('`Space`');
     expect(readme).toContain('Дверь в карточку — **набор текста**');
     expect(readme).toContain('A112');
+  });
+});
+
+/**
+ * The flag phase of the page wiring (ruling `A207`, task `t29-01`).
+ *
+ * `capture()` raises a `note flag` and no card, so every event that used to close a card
+ * now closes a flag — through the same `close()`, and writing nothing either way — and the
+ * one press that opens a card is a `pointerdown` **inside** the flag, which is also
+ * exactly the press the "outside" rule must not read as the reader leaving.
+ */
+describe('a settled selection raises a flag that a press turns into the card (A207, AC1, AC2)', () => {
+  it('raises the flag with the Russian hint and no textarea, and opens the card on a press', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+
+    await raiseFlag(wiring);
+    const flag = wiring.root.querySelector(`.${FLAG_BUTTON_CLASS}`);
+    if (flag === null) {
+      throw new Error('expected the note flag inside the shadow root');
+    }
+    expect(flag.getAttribute('title')).toBe('Сделать заметку');
+    expect(flag.getAttribute('aria-label')).toBe('Сделать заметку');
+    // No draft while only the flag stands: a press is the only way into the card.
+    expect(wiring.root.querySelectorAll('textarea')).toHaveLength(0);
+    expect(wiring.host.hidden).toBe(false);
+
+    pressFlag(wiring);
+    await wait(SETTLE_MS + 20);
+    expect(wiring.isOpen()).toBe(true);
+    expect(wiring.cardCount()).toBe(1);
+    // One widget at a time: opening the card removes the flag.
+    expect(wiring.flagCount()).toBe(0);
+    expect(fieldOf(wiring).value).toBe('');
+  });
+
+  it('keeps the flag when the press lands inside a widget of the host', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    // A pointerdown inside the overlay host is not "outside" (`A32`), so the flag the
+    // reader is about to press survives its own press — the press handler of the flag is
+    // what mounts the card, and the wiring adds nothing to that.
+    const flag = wiring.root.querySelector(`.${FLAG_BUTTON_CLASS}`);
+    if (flag === null) {
+      throw new Error('expected the note flag inside the shadow root');
+    }
+    flag.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+    expect(wiring.isOpen()).toBe(true);
+    expect(wiring.cardCount()).toBe(1);
+    expect(wiring.flagCount()).toBe(0);
+  });
+});
+
+describe('the flag has the card lifetime (A32, AC3)', () => {
+  it('closes on a page scroll and writes nothing', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    window.dispatchEvent(new Event('scroll'));
+
+    expect(wiring.isFlagShown()).toBe(false);
+    expect(wiring.flagCount()).toBe(0);
+    expect(wiring.host.hidden).toBe(true);
+  });
+
+  it('closes on a pointerdown outside the overlay host', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true, composed: true }));
+
+    expect(wiring.isFlagShown()).toBe(false);
+    expect(wiring.flagCount()).toBe(0);
+    expect(wiring.host.hidden).toBe(true);
+  });
+
+  it('closes on Esc and writes nothing, and the page keeps its key', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    const event = keyPress({ key: 'Escape' });
+    const notCancelled = document.dispatchEvent(event);
+
+    expect(wiring.isFlagShown()).toBe(false);
+    expect(wiring.flagCount()).toBe(0);
+    expect(wiring.isOpen()).toBe(false);
+    // The keystroke itself is left to the page: this overlay never cancels a key (`A193`).
+    expect(event.defaultPrevented).toBe(false);
+    expect(notCancelled).toBe(true);
+  });
+
+  it('closes on a selection that moved elsewhere, and the new settle raises a new flag', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    selectPageText('p1', 20, 29);
+    fireSelectionChange();
+    // The synchronous half, exactly as `tests/content-create-card-controller.spec.ts`
+    // pins it: the standing widget's boundaries moved to other words, so the flag answers
+    // `true` to the `A32` question. What the wiring does with it is the settle's work
+    // below — the flag is closed and replaced, never moved.
+    expect(wiring.flagCount()).toBe(1);
+
+    await raiseFlag(wiring);
+    // One wrapper, one widget, and the new words are the ones it stands for.
+    expect(wiring.flagCount()).toBe(1);
+    expect(wiring.isOpen()).toBe(false);
+  });
+
+  it('closes a card on Esc through the same wiring (A32 kept for the card)', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await openCard(wiring);
+
+    document.dispatchEvent(keyPress({ key: 'Escape' }));
+
+    expect(wiring.isOpen()).toBe(false);
+    expect(wiring.cardCount()).toBe(0);
+    expect(wiring.host.hidden).toBe(true);
+  });
+});
+
+describe('typing while only a flag stands opens the card and takes the caret (A112, A207)', () => {
+  /**
+   * The reading this task took, and why it is not an invention: `A112` says a printable
+   * keystroke is the door **into the card**, and `A207` made the card unreachable without
+   * a press on the flag. A keyboard user who never presses with a mouse would otherwise
+   * have no way in at all, so while only a flag stands one printable keystroke opens the
+   * card over it and takes the caret — the ordinary door, one step earlier. It cancels no
+   * key, so the typed character still lands in the field a browser has already focused
+   * during `keydown`.
+   */
+  it('opens the card and focuses the field with preventScroll on one printable key', async () => {
+    const wiring = await wire();
+    const control = pageControl('cta-flag-typing');
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    const recorder = recordFocusCalls();
+    try {
+      const event = keyPress({ key: 'a' });
+      const notCancelled = document.dispatchEvent(event);
+
+      expect(wiring.isOpen()).toBe(true);
+      expect(wiring.cardCount()).toBe(1);
+      expect(wiring.flagCount()).toBe(0);
+      const calls = recorder.callsOn(fieldOf(wiring));
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.options).toEqual({ preventScroll: true });
+      // The key stays the page's and the browser's: nothing here cancels it.
+      expect(event.defaultPrevented).toBe(false);
+      expect(notCancelled).toBe(true);
+      // The caret the handover recorded is the page control it stood on, so a close hands
+      // it back (`A105`).
+      control.focus();
+      expect(document.activeElement).toBe(control);
+    } finally {
+      recorder.restore();
+    }
+  });
+
+  it('does not open a card for a key that is not the door', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+    await raiseFlag(wiring);
+
+    const recorder = recordFocusCalls();
+    try {
+      for (const init of [
+        { key: ' ' },
+        { key: 'Tab' },
+        { key: 'Enter' },
+        { key: 'a', ctrl: true },
+        { key: 'a', alt: true },
+      ]) {
+        document.dispatchEvent(keyPress(init));
+      }
+      expect(wiring.isOpen()).toBe(false);
+      expect(wiring.isFlagShown()).toBe(true);
+      expect(recorder.calls()).toEqual([]);
+    } finally {
+      recorder.restore();
+    }
+  });
+
+  it('opens nothing at all when neither a card nor a flag stands', async () => {
+    const wiring = await wire();
+    selectPageText('p1', 4, 15);
+
+    const recorder = recordFocusCalls();
+    try {
+      document.dispatchEvent(keyPress({ key: 'a' }));
+      expect(recorder.calls()).toEqual([]);
+      expect(wiring.isOpen()).toBe(false);
+      expect(wiring.cardCount()).toBe(0);
+      expect(wiring.flagCount()).toBe(0);
+    } finally {
+      recorder.restore();
+    }
   });
 });

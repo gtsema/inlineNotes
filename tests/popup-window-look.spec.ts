@@ -870,7 +870,16 @@ describe('the row delete control is icon-only (t14-01 AC4; ruling A143)', () => 
     const editorPaths =
       readFileSync(join(projectRoot, 'src', 'content', 'overlay', 'action-icons.tsx'), 'utf8')
         .match(/<path\b[^>]*\/>/g) ?? [];
-    const trashPaths = editorPaths.filter((path) => !path.includes('M5 12.5'));
+    // Two glyphs of the page module are excluded by their first path: the check mark of
+    // the save button (`M5 12.5`) and, since `t29-01`, the note page of the `note flag`
+    // (`M5.5 4.5`). The trash can is what is left, and it is the one this row copies.
+    const editorFile = readFileSync(
+      join(projectRoot, 'src', 'content', 'overlay', 'action-icons.tsx'),
+      'utf8',
+    );
+    const trashPaths = editorFile
+      .slice(editorFile.indexOf('export function DeleteActionIcon'), editorFile.indexOf('export function NoteFlagIcon'))
+      .match(/<path\b[^>]*\/>/g) ?? [];
     expect(shippedPaths).toEqual(trashPaths);
   });
 
