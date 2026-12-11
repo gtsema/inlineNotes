@@ -643,8 +643,15 @@ describe('no artifact claims that Tab is the way in (t6-02 AC7, AC8)', () => {
     expect(spec).toContain('Typing is the card');
     expect(spec).toContain('key.length === 1');
     expect(spec).toContain('`Space`');
-    expect(readme).toContain('Дверь в карточку — **набор текста**');
+    expect(readme).toContain('Дверь в **уже открытую** карточку');
     expect(readme).toContain('A112');
+  });
+
+  it('states the A209 narrowing in both artifacts', () => {
+    expect(spec).toContain('narrowed by ruling `A209`');
+    expect(spec).toContain('opens nothing at all');
+    expect(readme).toContain('набор текста не открывает ничего');
+    expect(readme).toContain('A209');
   });
 });
 
@@ -914,19 +921,18 @@ describe('the flag has the card lifetime (A32, AC3)', () => {
   });
 });
 
-describe('typing while only a flag stands opens the card and takes the caret (A112, A207)', () => {
+describe('typing while only a flag stands opens nothing (ruling A209)', () => {
   /**
-   * The reading this task took, and why it is not an invention: `A112` says a printable
-   * keystroke is the door **into the card**, and `A207` made the card unreachable without
-   * a press on the flag. A keyboard user who never presses with a mouse would otherwise
-   * have no way in at all, so while only a flag stands one printable keystroke opens the
-   * card over it and takes the caret — the ordinary door, one step earlier. It cancels no
-   * key, so the typed character still lands in the field a browser has already focused
-   * during `keydown`.
+   * `A209` removed the flag half of the typing door (the reader's bug report of
+   * 2026-12-11): the card's doorways are the flag's press and the `make-note shortcut`
+   * (`A208`), and a printable keystroke with only a flag standing is the page's own key —
+   * no card mounts, no caret moves, the flag stands. The `A112` door applies to a card that
+   * already stands; those cases live above, where `openCard()` presses the flag first. The
+   * cases below are the negative: the door keystroke, the keys that were never doors, and
+   * the no-widget state.
    */
-  it('opens the card and focuses the field with preventScroll on one printable key', async () => {
+  it('opens no card, moves no caret and leaves the key to the page on one printable key', async () => {
     const wiring = await wire();
-    const control = pageControl('cta-flag-typing');
     selectPageText('p1', 4, 15);
     await raiseFlag(wiring);
 
@@ -935,19 +941,13 @@ describe('typing while only a flag stands opens the card and takes the caret (A1
       const event = keyPress({ key: 'a' });
       const notCancelled = document.dispatchEvent(event);
 
-      expect(wiring.isOpen()).toBe(true);
-      expect(wiring.cardCount()).toBe(1);
-      expect(wiring.flagCount()).toBe(0);
-      const calls = recorder.callsOn(fieldOf(wiring));
-      expect(calls).toHaveLength(1);
-      expect(calls[0]?.options).toEqual({ preventScroll: true });
+      expect(wiring.isOpen()).toBe(false);
+      expect(wiring.cardCount()).toBe(0);
+      expect(wiring.flagCount()).toBe(1);
+      expect(recorder.calls()).toEqual([]);
       // The key stays the page's and the browser's: nothing here cancels it.
       expect(event.defaultPrevented).toBe(false);
       expect(notCancelled).toBe(true);
-      // The caret the handover recorded is the page control it stood on, so a close hands
-      // it back (`A105`).
-      control.focus();
-      expect(document.activeElement).toBe(control);
     } finally {
       recorder.restore();
     }

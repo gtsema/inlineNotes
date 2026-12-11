@@ -31,11 +31,12 @@
  * **The flag phase** (ruling `A207`, task `t29-01`) changed what a settled selection
  * produces, not how the events are read: the same four inputs close the `note flag` the
  * same way, through the same `close()`, and a settled selection raises a flag instead of
- * a card. It changed one predicate, and the reason is that a keyboard user has to be able
- * to reach the flag at all: while **only a flag** stands, a printable keystroke opens the
- * card over it and takes the caret in the same keystroke — the ordinary `A112` door, one
- * step earlier, because the door used to need a card that already stood and a flag raises
- * no card. The binding for that reading is written beside `isTypingEntryKey`.
+ * a card. **Ruling `A209`** (the reader's bug report of 2026-12-11) then fixed what a
+ * keystroke may do to a standing flag: **nothing**. A printable keystroke enters the card
+ * only while the card already stands (`A112`); with only a flag standing the key stays the
+ * page's, no card mounts and no caret moves. The two doorways into the card are the flag's
+ * press and the `make-note shortcut` (`A208`), so a keyboard user reaches the card without
+ * typing it open. The predicate of the remaining door is written beside `isTypingEntryKey`.
  *
  * `selectionchange` is coalesced by one timer: the page fires it per word boundary
  * while the user drags, and each attempt reads the settings through core. Without
@@ -136,7 +137,7 @@ export function attachCreateCardEvents(
   };
 
   /**
-   * `Esc` (`A32`, and ruling `A207` for the flag half): it closes whichever widget stands
+   * `Esc` (`A32`, and ruling `A207` for the flag): it closes whichever widget stands
    * and writes nothing. Since ruling `A114` it is the only way out of a card that is not a
    * press outside the host, and the flag added no control of its own to close it, so the
    * same key closes the flag.
@@ -157,30 +158,25 @@ export function attachCreateCardEvents(
   };
 
   /**
-   * `A112`: typing is the way into a card. Guarded three ways, and each guard is an
-   * acceptance criterion of `t6-02`: nothing standing, so nothing to enter (AC4); a
-   * keystroke that is not a door, so the page keeps `Space`, `Tab`, `Enter`, the arrows
-   * and every modified combination (AC3); the caret already standing inside the overlay
-   * host, so the page's keys are not touched a second time and the field the reader is
-   * typing into keeps the key (AC4). The handler **never calls `preventDefault()`** (AC2):
-   * host-page respect wins over exclusivity, and a page that owns a single-letter shortcut
-   * may fire as well.
+   * `A112` (task `t6-02`), narrowed by ruling `A209` (the reader's bug report of
+   * 2026-12-11): typing is the way **into a card that already stands**. Guarded three
+   * ways, and each guard is an acceptance criterion of `t6-02`: no card open, so nothing
+   * to enter (AC4 — a standing flag is not a card, and since `A209` a keystroke must not
+   * open one); a keystroke that is not a door, so the page keeps `Space`, `Tab`, `Enter`,
+   * the arrows and every modified combination (AC3); the caret already standing inside
+   * the overlay host, so the page's keys are not touched a second time and the field the
+   * reader is typing into keeps the key (AC4). The handler **never calls
+   * `preventDefault()`** (AC2): host-page respect wins over exclusivity, and a page that
+   * owns a single-letter shortcut may fire as well.
    *
-   * **The flag half** (ruling `A207`, task `t29-01`): while only a flag stands, the same
-   * printable keystroke opens the card over it and then enters the field, so the reader
-   * ends up with the caret in the note exactly as they do today with a card that stood.
-   * The order matters and is the whole of the construction: `openCard()` mounts the field
-   * first, `takeCaretForTyping()` then focuses it, and both happen inside one `keydown`,
-   * which is why the typed character still lands in the field in a real browser. The
-   * reading is stated in the spec as Flow 1's opening sentence plus the `A112` rules, and
-   * it is the reason a keyboard user does not need the `make-note shortcut` (`A208`) —
-   * the shortcut replaces the **mouse press**, the typing door was never a press.
-   *
-   * A card that is already open is untouched by this half: the flag is gone, and the
-   * existing guards answer exactly as they answered before this task.
+   * **The flag is deliberately not read here.** `A209` removed the earlier reading under
+   * which one printable keystroke opened the card over a standing flag: that installed a
+   * window over a selection the reader was only reading, and the first live use of the
+   * flag reported it as a defect. The doorways into the card are the flag's press and the
+   * `make-note shortcut` (`A208`).
    */
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (!controller.isOpen() && !controller.isFlagShown()) {
+    if (!controller.isOpen()) {
       return;
     }
     if (!isTypingEntryKey(event)) {
@@ -189,9 +185,6 @@ export function attachCreateCardEvents(
     const active = doc.activeElement;
     if (active !== null && isInsideOverlayHost(active, host)) {
       return;
-    }
-    if (!controller.isOpen()) {
-      controller.openCard();
     }
     controller.takeCaretForTyping();
   };

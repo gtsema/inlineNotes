@@ -368,3 +368,27 @@ One measured fact stays on the record: the tab `file:///C:/Users/user/Desktop/te
 extension is used and not how the user verified it; it is recorded so nobody later mistakes a blank `file://` tab for a broken
 build. Console messages for that tab were not captured, so the mechanism (module script blocked on a `file://` origin) is stated
 as an inference, not as an observation.
+
+---
+
+## Run 7 — the flag's doorways (rulings `A207`, `A208`, `A209`)
+
+The flag flow (stage 29) shipped with no browser run behind it; the reader's bug report of
+2026-12-11 (typing opened the card, ruling `A209`) is the first live use. This run replaces
+the missing check and re-measures the fixed behavior. Record each item as `passed` /
+`failed` / `not verified`.
+
+1. **The flag is a flag, not a window.** Select a sentence: a small «Сделать заметку»
+   control appears, no textarea, no counter, no `Сохранить`. Hover it: the hint is
+   «Сделать заметку».
+2. **Typing opens nothing (`A209`).** With the flag standing, press a letter, a digit and a
+   punctuation key, one at a time: no card appears, the caret does not move, the flag stays.
+   If the article's site owns a single-letter shortcut, the page may react — record it.
+3. **The two doorways (`A207`, `A208`).** A press on the flag opens the card; so does
+   `Alt+N` (rebindable on `chrome://extensions/shortcuts`). With the card open, type: the
+   pressed character lands in the field as its first character (`A112`).
+4. **The flag's lifetime (`A32`).** `Esc`, a press outside the overlay host, a page scroll
+   and selecting other text each close the flag and write nothing; the flag is never moved.
+5. **Closing the card.** `Esc`, a save and a press outside the overlay host each close a
+   typed card and put the caret back on the page element that held it before the typing
+   keystroke (`A105`); a card nobody typed into moves no focus at all (`A111`).

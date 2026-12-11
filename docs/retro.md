@@ -481,3 +481,15 @@ illegal memory access`) with the work already committed.
 - **A blocked budget is a decision, not a stall.** The ≤2-attempt rule fired after the second
   pass; the PM reported the two test-only findings and asked the user, who authorized one
   bounded third pass. The rule worked as intended: it forced the stop and the question.
+
+## Stage 30 — the keystroke that opened a window nobody asked for
+
+- **A justification can die before the feature it justifies ships.** The `t29-01` flag half
+  opened the card on a keystroke because "the card is reachable only through the flag" —
+  while `A208` (`Alt+N`), ruled in the same stage, was already a press-free doorway. Three
+  reviews checked the code against the spec; none checked the spec's rationale against its
+  sibling ruling. The reader found it in the first minutes of live use.
+- **A trigger-surface change owes a browser run at the stage it ships.** Stage 29 was
+  accepted on reviews alone, and Runs 1–6 all predate the flag. The missing run is now
+  Run 7 of `browser-verification-run.md`, and `A209` narrowed the door to a card that
+  already stands.

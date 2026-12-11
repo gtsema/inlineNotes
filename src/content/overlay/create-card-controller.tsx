@@ -23,7 +23,8 @@
  *
  * **Typing is the door** (ruling `A112`, task `t6-02`, after Run 3 item 2 of
  * `docs/state/browser-verification-run.md` measured in Chrome that `Tab` does not reach
- * an open card): `takeCaretForTyping` is the card's **only** focus moment, and it runs
+ * an open card; **narrowed by ruling `A209`** to a card that already stands):
+ * `takeCaretForTyping` is the card's **only** focus moment, and it runs
  * at the keystroke, never at the open. `card-events.ts` decides which keystroke counts
  * and calls this method; the caret move itself goes through `focus-handoff.ts`, the
  * overlay's one focus owner, so the handover records what the page held **before that
@@ -86,8 +87,10 @@
  * press (`measuredBoxOf`) from the fragments the capture kept: the same measurement that
  * decided whether a widget appears at all (`A64`) decides where this one goes, because a box
  * is a fact about the page **now** (`A30`) and the page may have moved under a standing flag. `openCard` makes **no focus
- * call** either (`A111` unchanged by this task): the caret still arrives only by typing
- * (`A112`). The flag is removed as the card mounts, because one widget stands at a time,
+ * call** either (`A111` unchanged by this task): the caret arrives only by typing into a card
+ * that is already open (`A112`), and since ruling `A209` a keystroke does **not** open the card
+ * over a standing flag — the flag's press and the `make-note shortcut` (`A208`) are the doorways.
+ * The flag is removed as the card mounts, because one widget stands at a time,
  * and the flag's lifetime is the card's (`A32`): `close` closes whichever of the two
  * stands, writes nothing, and never repositions either.
  */
@@ -208,10 +211,11 @@ export interface CreateCardController {
    */
   selectionMovedElsewhere(range: Range | null): boolean;
   /**
-   * Ruling `A112` (task `t6-02`): the printable keystroke that enters the card. Moves
-   * the caret into the open card's note field and records what the page held **before
-   * that keystroke**, so every close of this card hands it back (`A105`). It is the
-   * card's only focus moment: `open` still calls nothing (ruling `A111`).
+   * Ruling `A112` (task `t6-02`), narrowed by ruling `A209`: the printable keystroke
+   * that enters a card **that already stands**. Moves the caret into the open card's note
+   * field and records what the page held **before that keystroke**, so every close of this
+   * card hands it back (`A105`). It is the card's only focus moment: `open` still calls
+   * nothing (ruling `A111`), and no keystroke opens the card over a standing flag (`A209`).
    */
   takeCaretForTyping(): void;
 }
@@ -405,7 +409,8 @@ export function createCreateCardController(
    * `A112` (task `t6-02`): the door is the keystroke. Guarded here as well as in
    * `card-events.ts` — a keystroke that finds no open card moves nothing — and the
    * reveal has already happened, because a field inside a hidden host takes no focus
-   * (`t5-04` AC2).
+   * (`t5-04` AC2). The `A209` narrowing lives at the wiring; this guard is what keeps it
+   * safe: with no open card there is nothing to enter, whatever the keystroke was.
    */
   function takeCaretForTyping(): void {
     if (session === null) {
